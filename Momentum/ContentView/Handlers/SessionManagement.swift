@@ -15,7 +15,22 @@ import WidgetKit
 // MARK: - Session Management
 
 extension ContentView {
-    
+
+    /// Rebuilds the weekly plan from the current goals and writes it to the App Group,
+    /// preserving any user pin/skip overrides. Deterministic and cheap, so it's safe to
+    /// call on launch and whenever goals change; it also reloads widgets.
+    func regenerateWeeklyPlan() {
+        let store = WeeklyPlanStore()
+        let planner = WeeklyPlanner()
+        let existing = store.load()
+        let activeGoals = goals.filter { $0.status == .active }
+        let plan = planner.generate(forWeekContaining: Date(), goals: activeGoals, existing: existing)
+        store.save(plan)
+        #if canImport(WidgetKit)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
+
     func refreshGoals() {
         // Guard against re-entrant calls (e.g., refreshGoals modifying sessions triggers onChange which calls refreshGoals again)
         guard !isRefreshingGoals else { return }
@@ -24,8 +39,12 @@ extension ContentView {
         
         // Fetch all sessions for today on-demand (avoids a persistent @Query that re-fires on every DB change)
         let dayID = day.id
-        let descriptor = FetchDescriptor<GoalSession>()
-        let allSessionsForDay = (try? modelContext.fetch(descriptor))?.filter { $0.day?.id == dayID } ?? []
+        let descriptor = FetchDescriptor<GoalSession>(
+            predicate: #Predicate { session in
+                session.day?.id == dayID
+            }
+        )
+        let allSessionsForDay = (try? modelContext.fetch(descriptor)) ?? []
         
         // First, clean up any sessions whose goals have been deleted
         let orphanedSessions = allSessionsForDay.filter { !isGoalValid($0) }
@@ -65,7 +84,28 @@ extension ContentView {
                 }
             }
         }
-        
+
+        // Reconcile interval routines onto today's sessions. A session copies its goal's
+        // routines at creation, but a routine added to the goal afterwards (or a timing
+        // gap when the session was created) can leave the session without it — meaning
+        // no way to run/log the routine. Ensure every session carries an
+        // IntervalListSession for each of its goal's interval routines (idempotent).
+        let sessionsForDay = (try? modelContext.fetch(descriptor))?.filter { $0.day?.id == dayID } ?? []
+        for session in sessionsForDay {
+            guard let goal = session.goal, let lists = goal.intervalLists, !lists.isEmpty else { continue }
+            let presentListIDs = Set((session.intervalLists ?? []).compactMap { $0.list?.id })
+            for (index, list) in lists.sorted(by: { $0.orderIndex < $1.orderIndex }).enumerated()
+            where !presentListIDs.contains(list.id) {
+                let listSession = IntervalListSession(list: list, orderIndex: index, goal: session)
+                modelContext.insert(listSession)
+                for intervalSession in listSession.intervals ?? [] {
+                    modelContext.insert(intervalSession)
+                }
+                if session.intervalLists == nil { session.intervalLists = [] }
+                session.intervalLists?.append(listSession)
+            }
+        }
+
         // Save without triggering animations — this is background data loading, not user interaction
         if modelContext.hasChanges {
             var transaction = Transaction()

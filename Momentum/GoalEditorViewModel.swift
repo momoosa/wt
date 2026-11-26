@@ -1509,7 +1509,7 @@ class GoalEditorViewModel: Identifiable {
         let existingTags = (try? modelContext.fetch(FetchDescriptor<GoalTag>())) ?? []
         
         // Determine theme based on user selection or suggestion
-        let finalGoalTag: GoalTag
+        var finalGoalTag: GoalTag
         if let customGoalTag = selectedGoalTheme {
             // User has selected a tag (either custom or from suggestions)
             finalGoalTag = customGoalTag
@@ -1530,7 +1530,17 @@ class GoalEditorViewModel: Identifiable {
             finalGoalTag = existingTags.first(where: { $0.title.caseInsensitiveCompare("General") == .orderedSame })
                 ?? GoalTag(title: "General", themeID: unusedTheme.id)
         }
-        
+
+        // Reconcile against existing tags by title so the editor reuses a stored tag
+        // (e.g. a freshly-picked "General" theme) instead of persisting a duplicate.
+        if !existingTags.contains(where: { $0 === finalGoalTag }),
+           let existing = existingTags.first(where: {
+               $0.title.caseInsensitiveCompare(finalGoalTag.title) == .orderedSame
+           }) {
+            existing.themeID = finalGoalTag.themeID   // keep the colour the user just picked
+            finalGoalTag = existing
+        }
+
         // Debug print day-time schedule
         if !dayTimePreferences.isEmpty {
             print("\n📅 Day-Time Schedule:")

@@ -47,7 +47,7 @@ struct Provider: AppIntentTimelineProvider {
 
         guard let context = makeContext() else {
             return Timeline(entries: [SimpleEntry(date: now, recommendations: [], configuration: configuration)],
-                            policy: .after(startOfTomorrow))
+                            policy: .after(Self.nextMorningRefresh(after: now, calendar: calendar)))
         }
 
         let timer = readActiveTimer()
@@ -63,9 +63,11 @@ struct Provider: AppIntentTimelineProvider {
             return Timeline(entries: entries, policy: .atEnd)
         }
 
-        // Idle: an entry now, one at each remaining time-of-day boundary today, and
-        // one just after midnight showing tomorrow's plan. Each entry recomputes for
-        // its own date, so the day rolls over correctly without a live reload.
+        // Idle: an entry now, one at each remaining time-of-day boundary today, one just
+        // after midnight showing tomorrow's plan, and one at tomorrow morning. Each entry
+        // recomputes for its own date, so the day rolls over correctly even without a
+        // live reload.
+        let morning = Self.nextMorningRefresh(after: now, calendar: calendar)
         var dates: [Date] = [now]
         for hour in [10, 14, 17, 21] {
             if let boundary = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now),
@@ -74,15 +76,26 @@ struct Provider: AppIntentTimelineProvider {
             }
         }
         dates.append(startOfTomorrow.addingTimeInterval(30))
-        dates.sort()
+        dates.append(morning)
+        dates = Array(Set(dates)).sorted()
 
         let entries = dates.map { date in
             SimpleEntry(date: date,
                         recommendations: recommendations(for: date, context: context, timer: nil),
                         configuration: configuration)
         }
-        // Also ask WidgetKit to refresh at the new day to extend the horizon.
-        return Timeline(entries: entries, policy: .after(startOfTomorrow))
+        // Guarantee a refresh every morning (and so, daily): picks up overnight plan
+        // regeneration, newly materialised sessions, and progress.
+        return Timeline(entries: entries, policy: .after(morning))
+    }
+
+    /// The next ~6 AM local time strictly after `now` — the widget's daily morning refresh.
+    static func nextMorningRefresh(after now: Date, calendar: Calendar, hour: Int = 6) -> Date {
+        if let today = calendar.date(bySettingHour: hour, minute: 0, second: 0, of: now), today > now {
+            return today
+        }
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) ?? now.addingTimeInterval(86_400)
+        return calendar.date(bySettingHour: hour, minute: 0, second: 0, of: tomorrow) ?? tomorrow
     }
 
     // MARK: - Shared store
@@ -140,46 +153,50 @@ struct Provider: AppIntentTimelineProvider {
         let dayID = date.yearMonthDayID(with: calendar)
 
         let activeGoals = ((try? context.fetch(FetchDescriptor<Goal>())) ?? []).filter { $0.status == .active }
+        let goalsByID = Dictionary(activeGoals.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
+
+        // Membership and order come from the weekly plan's slice for this weekday, so
+        // the widget matches the app exactly and honours the user's week edits
+        // (skip / move). Falls back to a freshly generated plan if the app hasn't
+        // written one yet, keeping the widget self-sufficient.
+        let plan = loadOrBuildPlan(goals: activeGoals, on: date)
+        let slice = plan.slots(forWeekday: weekday)
 
         // Materialised session rows for this date, if the app has created them.
-        var sessionsForDay: [GoalSession] = []
+        var sessionByGoal: [UUID: GoalSession] = [:]
         if let day = try? context.fetch(FetchDescriptor<Day>(predicate: #Predicate { $0.id == dayID })).first {
             let did = day.id
-            sessionsForDay = (try? context.fetch(FetchDescriptor<GoalSession>(predicate: #Predicate { $0.day?.id == did }))) ?? []
-        }
-        var sessionByGoal: [UUID: GoalSession] = [:]
-        for session in sessionsForDay {
-            if let gid = session.goal?.id { sessionByGoal[gid] = session }
+            let sessions = (try? context.fetch(FetchDescriptor<GoalSession>(predicate: #Predicate { $0.day?.id == did }))) ?? []
+            for session in sessions {
+                if let gid = session.goal?.id { sessionByGoal[gid] = session }
+            }
         }
 
-        // Candidate goals: active, scheduled/relevant for the date, not skipped or met.
-        let candidates: [(goal: Goal, session: GoalSession?)] = activeGoals.compactMap { goal in
-            guard goal.isScheduledDay(weekday) else { return nil }
-            if goal.hasRelevanceRule, goal.dayAvailability(for: weekday) == .never { return nil }
+        var result: [RecommendedSession] = []
+        for slot in slice {
+            guard let goal = goalsByID[slot.goalID], goal.status == .active else { continue }
             let session = sessionByGoal[goal.id]
-            if let session, session.status == .skipped || session.hasMetDailyTarget { return nil }
-            return (goal, session)
+            if let session, session.status == .skipped || session.hasMetDailyTarget { continue }
+            result.append(makeRecommendation(goal: goal, session: session, dayID: dayID, weekday: weekday, plannedTarget: slot.targetValue, timer: timer))
+            if result.count >= 10 { break }
         }
+        return result
+    }
 
-        let planner = GoalSessionPlanner()
-        let preferences = PlannerPreferences.default
-
-        let ranked = candidates.sorted { lhs, rhs in
-            let lPinned = lhs.session?.pinnedInWidget ?? false
-            let rPinned = rhs.session?.pinnedInWidget ?? false
-            if lPinned != rPinned { return lPinned }
-            let lScore = planner.scoreSession(for: lhs.goal, session: lhs.session, sessions: sessionsForDay, at: date, preferences: preferences)
-            let rScore = planner.scoreSession(for: rhs.goal, session: rhs.session, sessions: sessionsForDay, at: date, preferences: preferences)
-            return lScore > rScore
+    /// The stored weekly plan for the week containing `date`, or a freshly generated one
+    /// when the app hasn't written it yet. Never writes — the widget stays read-only.
+    @MainActor
+    private func loadOrBuildPlan(goals: [Goal], on date: Date) -> WeeklyPlan {
+        let store = WeeklyPlanStore()
+        let weekStart = WeeklyPlanner.weekStart(for: date)
+        if let stored = store.load(), Calendar.current.isDate(stored.weekStart, inSameDayAs: weekStart) {
+            return stored
         }
-
-        return ranked.prefix(10).map {
-            makeRecommendation(goal: $0.goal, session: $0.session, dayID: dayID, weekday: weekday, timer: timer)
-        }
+        return WeeklyPlanner().generate(forWeekContaining: date, goals: goals, existing: store.load())
     }
 
     @MainActor
-    private func makeRecommendation(goal: Goal, session: GoalSession?, dayID: String, weekday: Int, timer: ActiveTimerInfo?) -> RecommendedSession {
+    private func makeRecommendation(goal: Goal, session: GoalSession?, dayID: String, weekday: Int, plannedTarget: Double? = nil, timer: ActiveTimerInfo?) -> RecommendedSession {
         let isHealthKitSynced = goal.healthKitSyncEnabled && goal.healthKitMetric != nil
         let supportsWrite = goal.healthKitMetric?.supportsWrite ?? true
         let theme = goal.resolvedTheme
@@ -202,8 +219,8 @@ struct Provider: AppIntentTimelineProvider {
         }
 
         // No session materialised yet — synthesise a zero-progress recommendation from
-        // the goal. Tapping it opens the app, which creates the real session.
-        let target = goal.unifiedTarget(for: weekday)
+        // the plan slice (or the goal). Tapping it opens the app, which creates the real session.
+        let target = plannedTarget ?? goal.unifiedTarget(for: weekday)
         return RecommendedSession(
             id: goal.id, title: goal.title, theme: theme, progress: 0,
             formattedTime: placeholderFormattedTime(goal: goal, target: target), hasMetTarget: false, dayID: dayID,

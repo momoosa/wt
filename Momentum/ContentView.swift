@@ -223,10 +223,13 @@ struct ContentView: View {
             sessionActions.isSyncingHealthKit = viewModel.isSyncingHealthKit
             setupOnAppear()
             recomputeSections()
+        }
+        .task {
             await permissionsViewModel.refresh()
-
+        }
+        .task {
             // Let the Home view settle, then surface the daily "plan ahead" once a day.
-            try? await Task.sleep(for: .milliseconds(500))
+            try? await Task.sleep(for: .milliseconds(200))
             maybeShowDailySummary()
         }
         .onChange(of: viewModel.isSyncingHealthKit) { _, newValue in
@@ -252,6 +255,7 @@ struct ContentView: View {
             handleGoalsChange(old: old, new: new)
             goalStore.goals = new
             recomputeSections()
+            regenerateWeeklyPlan()
         }
         .onChange(of: _sessions) { _, _ in
             goalStore.sessions = sessions

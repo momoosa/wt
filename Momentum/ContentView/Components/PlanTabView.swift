@@ -21,23 +21,45 @@ struct PlanTabView: View {
     
     @Environment(\.colorScheme) private var colorScheme
     @Query private var goals: [Goal]
-    
+
     @State private var calendarEvents: [EKEvent] = []
-    
+    @State private var mode: PlanMode = .day
+
+    enum PlanMode: String, CaseIterable {
+        case day = "Day"
+        case week = "Week"
+    }
+
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 24) {
-                planHeader
-                weatherWindowSection
-                openBlocksSection
-                themesInPlaySection
-                weekAheadSection
+                modePicker
+
+                if mode == .day {
+                    planHeader
+                    weatherWindowSection
+                    openBlocksSection
+                    themesInPlaySection
+                    weekAheadSection
+                } else {
+                    WeekOverviewView(goals: goals)
+                }
             }
             .padding(.bottom, 20)
         }
         .task {
             fetchCalendarEvents()
         }
+        .animation(.snappy(duration: 0.25), value: mode)
+    }
+
+    private var modePicker: some View {
+        Picker("View", selection: $mode) {
+            ForEach(PlanMode.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+        }
+        .pickerStyle(.segmented)
+        .padding(.horizontal, 20)
+        .padding(.top, 16)
     }
     
     // MARK: - Plan Header

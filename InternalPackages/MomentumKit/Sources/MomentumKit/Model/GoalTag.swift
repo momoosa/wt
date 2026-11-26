@@ -235,6 +235,60 @@ public enum LocationType: String, Codable, CaseIterable {
 // MARK: - Predefined Smart Tags
 
 public extension GoalTag {
+    /// Collapses duplicate tags that share a normalised title into a single canonical
+    /// tag, reassigning every goal relationship to the survivor before deleting the
+    /// extras. Duplicates arise mainly from the first-launch seed racing CloudKit sync
+    /// (each device seeds locally before the shared copies arrive) and from editor
+    /// paths that create tags by title without a lookup.
+    ///
+    /// Idempotent and cheap — safe to run on every launch (and again after CloudKit
+    /// brings more copies down). Returns the number of duplicates removed.
+    @discardableResult
+    static func mergeDuplicates(in context: ModelContext) -> Int {
+        guard let all = try? context.fetch(FetchDescriptor<GoalTag>()) else { return 0 }
+
+        // Group by trimmed, case-insensitive title.
+        var groups: [String: [GoalTag]] = [:]
+        for tag in all {
+            let key = tag.title.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            guard !key.isEmpty else { continue }
+            groups[key, default: []].append(tag)
+        }
+
+        var removed = 0
+        for (_, dups) in groups where dups.count > 1 {
+            // Pick a deterministic survivor so concurrent devices converge on the same
+            // one: most goal references, then a stable ordering by themeID and title.
+            let survivor = dups.max { a, b in
+                let ra = (a.goalsAsPrimary?.count ?? 0) + (a.goalsAsOther?.count ?? 0)
+                let rb = (b.goalsAsPrimary?.count ?? 0) + (b.goalsAsOther?.count ?? 0)
+                if ra != rb { return ra < rb }
+                if a.themeID != b.themeID { return a.themeID < b.themeID }
+                return a.title < b.title
+            }!
+
+            for dup in dups where dup !== survivor {
+                // Move primary references onto the survivor.
+                for goal in dup.goalsAsPrimary ?? [] {
+                    goal.primaryTag = survivor
+                    if goal.themeID?.isEmpty ?? true { goal.themeID = survivor.themeID }
+                }
+                // Move secondary references, keeping the array free of duplicates.
+                for goal in dup.goalsAsOther ?? [] {
+                    var others = goal.otherTags ?? []
+                    others.removeAll { $0 === dup }
+                    if !others.contains(where: { $0 === survivor }) { others.append(survivor) }
+                    goal.otherTags = others
+                }
+                context.delete(dup)
+                removed += 1
+            }
+        }
+
+        if removed > 0 { try? context.save() }
+        return removed
+    }
+
     /// Predefined smart tags — broad categories with sensible triggers
     static func predefinedSmartTags() -> [GoalTag] {
         return [

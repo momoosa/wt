@@ -35,15 +35,19 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // Register background refresh task
         registerBackgroundTasks()
 
-        // Register for silent remote (push) notifications, e.g. the daily refresh ping
-        application.registerForRemoteNotifications()
-        subscribeToRefreshPingIfNeeded()
+        // Everything below isn't needed for the first frame, so it runs right after
+        // launch returns instead of blocking it.
+        DispatchQueue.main.async { [self] in
+            // Register for silent remote (push) notifications, e.g. the daily refresh ping
+            application.registerForRemoteNotifications()
+            subscribeToRefreshPingIfNeeded()
 
-        #if os(iOS)
-        // Initialize WatchConnectivity early to start listening for Watch messages
-        _ = WatchConnectivityManager.shared
-        AppLogger.app.info("WatchConnectivityManager initialized")
-        #endif
+            #if os(iOS)
+            // Initialize WatchConnectivity to start listening for Watch messages
+            _ = WatchConnectivityManager.shared
+            AppLogger.app.info("WatchConnectivityManager initialized")
+            #endif
+        }
 
         return true
     }
@@ -216,26 +220,11 @@ struct MomentumApp: App {
             let container = try ModelContainer(for: schema, configurations: [modelConfiguration])
             AppLogger.data.info("iOS: ModelContainer created successfully")
             
-            // Debug: Query data counts
-            let context = container.mainContext
-            let goalDescriptor = FetchDescriptor<Goal>()
-            let sessionDescriptor = FetchDescriptor<GoalSession>()
-            let dayDescriptor = FetchDescriptor<Day>()
-            
-            do {
-                let goals = try context.fetch(goalDescriptor)
-                let sessions = try context.fetch(sessionDescriptor)
-                let days = try context.fetch(dayDescriptor)
-                AppLogger.data.debug("iOS Data Counts: Goals=\(goals.count), Sessions=\(sessions.count), Days=\(days.count)")
-                
-                #if targetEnvironment(simulator)
-                AppLogger.data.info("iOS: Running in simulator. Note that Watch simulator uses a separate App Group container.")
-                AppLogger.data.info("iOS: Data will be shared correctly on real devices (paired iPhone + Apple Watch).")
-                #endif
-            } catch {
-                AppLogger.data.error("iOS: Error fetching data counts: \(error)")
-            }
-            
+            #if targetEnvironment(simulator)
+            AppLogger.data.info("iOS: Running in simulator. Note that Watch simulator uses a separate App Group container.")
+            AppLogger.data.info("iOS: Data will be shared correctly on real devices (paired iPhone + Apple Watch).")
+            #endif
+
             return container
         } catch {
             AppLogger.data.error("iOS: Failed to create ModelContainer: \(error)")
@@ -336,18 +325,15 @@ struct MomentumApp: App {
                                 // Eagerly create sessions for the day to avoid blank screen
                                 try createSessionsForDay(currentDay, context: sharedModelContainer.mainContext)
                                 
-                                // Seed default tags on first launch
-                                if !hasSeededDefaultTags {
-                                    seedDefaultTags(context: sharedModelContainer.mainContext)
-                                    hasSeededDefaultTags = true
-                                }
-                                
-                                // Backfill denormalized themeID on goals that have a
-                                // primaryTag but haven't stored themeID yet.
-                                backfillGoalThemeIDs(context: sharedModelContainer.mainContext)
-                                
                                 // Update the day (this will trigger ContentView to load)
                                 self.day = currentDay
+                                
+                                // Housekeeping isn't needed for the first frame; run it
+                                // once the UI is up.
+                                Task { @MainActor in
+                                    try? await Task.sleep(for: .seconds(1))
+                                    runLaunchHousekeeping(context: sharedModelContainer.mainContext)
+                                }
                                 
                                 // Check if this is a fresh install with no goals — listen for iCloud data
                                 let goalCount = (try? sharedModelContainer.mainContext.fetchCount(FetchDescriptor<Goal>())) ?? 0
@@ -497,6 +483,27 @@ struct MomentumApp: App {
         }
     }
     
+    /// Post-launch data maintenance that the first frame doesn't depend on.
+    private func runLaunchHousekeeping(context: ModelContext) {
+        // Seed default tags on first launch
+        if !hasSeededDefaultTags {
+            seedDefaultTags(context: context)
+            hasSeededDefaultTags = true
+        }
+
+        // Collapse duplicate tags (first-launch seed racing CloudKit, reinstalls,
+        // editor create-by-title paths). Runs every launch so post-sync duplicates
+        // self-heal.
+        let mergedTags = GoalTag.mergeDuplicates(in: context)
+        if mergedTags > 0 {
+            AppLogger.data.info("Merged \(mergedTags) duplicate tags")
+        }
+
+        // Backfill denormalized themeID on goals that have a primaryTag but haven't
+        // stored themeID yet.
+        backfillGoalThemeIDs(context: context)
+    }
+
     /// Backfills the denormalized `themeID` on goals that already have a `primaryTag`
     /// but were created before the field existed.
     private func backfillGoalThemeIDs(context: ModelContext) {

@@ -17,8 +17,8 @@ import OSLog
 
 extension ContentView {
 
-    /// Presents the day overview ("plan ahead") once per calendar day, on the first
-    /// open of the day. It stays out of the way otherwise: it only surfaces when the
+    /// Presents the planner half sheet ("plan ahead") once per calendar day, on the
+    /// first open of the day, without animation. It stays out of the way otherwise: it only surfaces when the
     /// user is idle at the Home tab (no sheet, editor, or session in progress) and has
     /// at least one active goal to summarise. Dismissing it is a normal sheet swipe.
     func maybeShowDailySummary() {
@@ -44,7 +44,11 @@ extension ContentView {
         else { return }
 
         lastDailySummaryDay = todayStart
-        navigation.showDayOverview = true
+        var transaction = Transaction()
+        transaction.disablesAnimations = true
+        withTransaction(transaction) {
+            navigation.showPlannerSheet = true
+        }
     }
 
     func setupOnAppear() {
@@ -79,9 +83,21 @@ extension ContentView {
         // Critical path: create missing sessions immediately so UI is populated
         refreshGoals()
         
-        // Defer non-critical work to separate tasks so it doesn't block initial render.
-        // Tasks are tracked for cancellation on view disappear.
+        // Defer non-critical work so it doesn't compete with the first render, and
+        // stagger it so it doesn't all land at once. Tasks are tracked for
+        // cancellation on view disappear.
         backgroundTasks.append(Task {
+            try? await Task.sleep(for: .milliseconds(500))
+            guard !Task.isCancelled else { return }
+            // Calendar events are supplementary UI
+            fetchNextCalendarEvent()
+            // Rewrites the weekly plan and reloads widgets; nothing on screen needs it
+            regenerateWeeklyPlan()
+        })
+
+        backgroundTasks.append(Task {
+            try? await Task.sleep(for: .seconds(1))
+            guard !Task.isCancelled else { return }
             // HealthKit sync runs async and updates state when done
             syncHealthKitData()
             
@@ -93,16 +109,15 @@ extension ContentView {
         })
 
         backgroundTasks.append(Task {
-            // Calendar events are supplementary UI
-            fetchNextCalendarEvent()
-        })
-
-        backgroundTasks.append(Task {
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled else { return }
             // Auto-plan once per day on launch if we haven't already
             await checkAndRunAutoPlan()
         })
 
         backgroundTasks.append(Task {
+            try? await Task.sleep(for: .seconds(3))
+            guard !Task.isCancelled else { return }
             // Reschedule notifications for all goals with notifications enabled
             await rescheduleGoalNotifications()
         })

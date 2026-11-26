@@ -8,6 +8,7 @@
 import SwiftUI
 import MomentumKit
 import EventKit
+import SwiftData
 
 struct RemindersTab: View {
     let isSelected: Bool
