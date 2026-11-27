@@ -349,9 +349,10 @@ public final class GoalSession: SessionProgressProvider {
         }
         self.currentValue = 0
         
-        self.intervalLists = goal.intervalLists?.map({ interval in
-            IntervalListSession(list: interval)
-        }) ?? []
+        // Interval routines are attached by the session reconciliation (refreshGoals /
+        // createSessionsForDay), which inserts the IntervalListSessions into the context
+        // so they persist. Creating them here (without a context) left them unpersisted.
+        self.intervalLists = []
     }
 }
 

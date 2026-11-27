@@ -14,6 +14,8 @@ struct AllGoalsView: View {
     @Environment(\.modelContext) private var modelContext
     let goals: [Goal]
     var timerManager: SessionTimerManager?
+    /// Whether to show the "Done" button — true when presented as a sheet, false in the tab bar.
+    var showsDoneButton: Bool = true
     
     @Environment(\.colorScheme) private var colorScheme
     @State private var goalToDelete: Goal?
@@ -129,9 +131,11 @@ struct AllGoalsView: View {
                         .tracking(1.5)
                         .foregroundStyle(.secondary)
                 }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        dismiss()
+                if showsDoneButton {
+                    ToolbarItem(placement: .confirmationAction) {
+                        Button("Done") {
+                            dismiss()
+                        }
                     }
                 }
             }

@@ -10,13 +10,15 @@ import MomentumKit
 
 enum AppTab: String, CaseIterable {
     case home = "Home"
+    case goals = "Goals"
     case plan = "Plan"
     case analytics = "Analytics"
     case search = "Search"
-    
+
     var icon: String {
         switch self {
         case .home: "house.fill"
+        case .goals: "target"
         case .plan: "calendar"
         case .analytics: "chart.bar.fill"
         case .search: "magnifyingglass"

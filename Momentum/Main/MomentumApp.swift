@@ -579,7 +579,26 @@ struct MomentumApp: App {
         for session in existingSessions {
             _ = session.effectiveTargetValue
         }
-        
+
+        // Attach interval routines to every session for the day (idempotent). A session's
+        // goal may carry routines that weren't persisted at creation, which would leave
+        // no way to run/log them — so reconcile here on the launch path too.
+        let sessionsForDay = try context.fetch(sessionDescriptor)
+        for session in sessionsForDay {
+            guard let goal = session.goal, let lists = goal.intervalLists, !lists.isEmpty else { continue }
+            let presentListIDs = Set((session.intervalLists ?? []).compactMap { $0.list?.id })
+            for (index, list) in lists.sorted(by: { $0.orderIndex < $1.orderIndex }).enumerated()
+            where !presentListIDs.contains(list.id) {
+                let listSession = IntervalListSession(list: list, orderIndex: index, goal: session)
+                context.insert(listSession)
+                for intervalSession in listSession.intervals ?? [] {
+                    context.insert(intervalSession)
+                }
+                if session.intervalLists == nil { session.intervalLists = [] }
+                session.intervalLists?.append(listSession)
+            }
+        }
+
         // Save if we made changes
         if context.hasChanges {
             try context.save()

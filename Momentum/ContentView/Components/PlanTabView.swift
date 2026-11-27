@@ -24,6 +24,8 @@ struct PlanTabView: View {
 
     @State private var calendarEvents: [EKEvent] = []
     @State private var mode: PlanMode = .day
+    /// Live magnification while pinching, for tactile feedback before the mode flips.
+    @State private var zoomAmount: CGFloat = 1
 
     enum PlanMode: String, CaseIterable {
         case day = "Day"
@@ -35,22 +37,54 @@ struct PlanTabView: View {
             VStack(alignment: .leading, spacing: 24) {
                 modePicker
 
-                if mode == .day {
-                    planHeader
-                    weatherWindowSection
-                    openBlocksSection
-                    themesInPlaySection
-                    weekAheadSection
-                } else {
-                    WeekOverviewView(goals: goals)
+                Group {
+                    if mode == .day {
+                        VStack(alignment: .leading, spacing: 24) {
+                            planHeader
+                            weatherWindowSection
+                            openBlocksSection
+                            themesInPlaySection
+                            weekAheadSection
+                        }
+                    } else {
+                        WeekOverviewView(goals: goals)
+                    }
                 }
+                .id(mode)
+                .scaleEffect(pinchFeedbackScale, anchor: .top)
+                .transition(.scale(scale: 0.96).combined(with: .opacity))
             }
             .padding(.bottom, 20)
         }
+        // Photos-style pinch: pinch out zooms into the Day, pinch in zooms out to the
+        // Week. The segmented control above does the same explicitly.
+        .simultaneousGesture(zoomGesture)
         .task {
             fetchCalendarEvents()
         }
         .animation(.snappy(duration: 0.25), value: mode)
+    }
+
+    /// Clamped live scale applied to the content while pinching.
+    private var pinchFeedbackScale: CGFloat {
+        min(max(zoomAmount, 0.9), 1.1)
+    }
+
+    private var zoomGesture: some Gesture {
+        MagnifyGesture(minimumScaleDelta: 0.05)
+            .onChanged { value in
+                zoomAmount = value.magnification
+            }
+            .onEnded { value in
+                withAnimation(.snappy(duration: 0.3)) {
+                    if value.magnification > 1.2, mode == .week {
+                        mode = .day        // zoom in → more detail
+                    } else if value.magnification < 0.85, mode == .day {
+                        mode = .week       // zoom out → the week
+                    }
+                    zoomAmount = 1
+                }
+            }
     }
 
     private var modePicker: some View {

@@ -136,7 +136,12 @@ struct ContentView: View {
                     homeTabContent
                 }
             }
-            
+
+            // MARK: Goals Tab
+            Tab("Goals", systemImage: "target", value: AppTab.goals) {
+                AllGoalsView(goals: goals, timerManager: timerManager, showsDoneButton: false)
+            }
+
             // MARK: Plan Tab
             Tab("Plan", systemImage: "calendar", value: AppTab.plan) {
                 NavigationStack {
@@ -513,15 +518,6 @@ struct ContentView: View {
                                 .background(Circle().fill(Color.blue.opacity(0.12)))
                         }
                         .matchedTransitionSource(id: "info", in: animation)
-                        
-                        Button {
-                            navigation.showAllGoals = true
-                        } label: {
-                            Image(systemName: "target")
-                                .font(.system(size: 14, weight: .semibold))
-                                .frame(width: 34, height: 34)
-                                .background(Circle().fill(Color.blue.opacity(0.12)))
-                        }
                         
                         Button {
                             navigation.showSettings = true
