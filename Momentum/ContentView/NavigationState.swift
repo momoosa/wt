@@ -14,6 +14,7 @@ enum AppTab: String, CaseIterable {
     case plan = "Plan"
     case analytics = "Analytics"
     case search = "Search"
+    case me = "Me"
 
     var icon: String {
         switch self {
@@ -22,6 +23,7 @@ enum AppTab: String, CaseIterable {
         case .plan: "calendar"
         case .analytics: "chart.bar.fill"
         case .search: "magnifyingglass"
+        case .me: "person.crop.circle"
         }
     }
 }

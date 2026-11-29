@@ -1,0 +1,190 @@
+//
+//  MeV2View.swift
+//  Momentum — v2 design
+//
+//  README §6.10 + §7 settings. Signals Momentum reads, paired apps, wind-down,
+//  notifications (budget + recap), and the way back to the full Settings.
+//
+
+import SwiftUI
+import MomentumKit
+
+struct MeV2View: View {
+    let goals: [Goal]
+    let permissions: AppPermissionsViewModel
+    var onOpenAllSettings: () -> Void
+    var onReplayOnboarding: () -> Void
+
+    @State private var paired = PairedAppsManager.shared
+    @State private var windDown = WindDownManager.shared
+    @AppStorage(V2Keys.useV2) private var useV2 = true
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 14) {
+                Text("Me").font(Glow.heading(32)).padding(.top, 8)
+
+                VStack(alignment: .leading, spacing: 10) {
+                    GlowSectionLabel(text: "Signals Momentum reads")
+                    signal("Location", "location.fill", "Home, desk, gym — for place moments", permissions.status(for: .location)) {
+                        Task { await permissions.request(.location) }
+                    }
+                    signal("Calendar", "calendar", "Free gaps — times only, never titles", permissions.status(for: .calendar)) {
+                        Task { await permissions.request(.calendar) }
+                    }
+                    signal("Notifications", "bell.fill", "One quiet nudge per moment", permissions.status(for: .notifications)) {
+                        Task { await permissions.request(.notifications) }
+                    }
+                    HStack(spacing: 12) {
+                        icon("cloud.sun.fill")
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Weather").font(Glow.body(14, weight: .bold))
+                            Text("Uses your location").font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
+                        }
+                        Spacer()
+                        Image(systemName: "checkmark").foregroundStyle(Glow.good)
+                    }
+                }
+                .padding(16)
+                .glowCard()
+
+                VStack(spacing: 0) {
+                    link("Notifications", "bell.badge", V2Settings.budget.displayName) { NotificationSettingsV2View() }
+                    Divider().padding(.leading, 56)
+                    link("Paired apps", "key.fill",
+                         paired.pairedThemes.isEmpty ? "Off" : paired.pairedThemes.map(\.displayName).joined(separator: ", ")) {
+                        PairedAppsView()
+                    }
+                    Divider().padding(.leading, 56)
+                    link("Wind down", "moon.zzz.fill",
+                         windDown.settings.enabled ? "\(windDown.settings.windowMinutes) min before bed" : "Off") {
+                        WindDownView(goals: goals)
+                    }
+                }
+                .glowCard()
+
+                Text("No points, no streaks to defend. Momentum counts minutes against weekly targets.")
+                    .font(Glow.body(13)).foregroundStyle(Glow.inkSoft)
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .glowCard(fill: AnyShapeStyle(Color.white.opacity(0.6)))
+
+                VStack(spacing: 0) {
+                    row("All settings", "gearshape.fill", action: onOpenAllSettings)
+                    Divider().padding(.leading, 56)
+                    row("Replay onboarding", "sparkles", action: onReplayOnboarding)
+                    Divider().padding(.leading, 56)
+                    Toggle(isOn: $useV2) {
+                        HStack(spacing: 12) {
+                            icon("paintbrush.fill")
+                            Text("Momentum v2 design").font(Glow.body(14, weight: .bold))
+                        }
+                    }
+                    .padding(14)
+                }
+                .glowCard()
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 30)
+        }
+        .background(Glow.paper.ignoresSafeArea())
+        .toolbar(.hidden, for: .navigationBar)
+        .task { await permissions.refresh() }
+    }
+
+    private func icon(_ name: String) -> some View {
+        Image(systemName: name)
+            .font(.system(size: 14, weight: .bold))
+            .foregroundStyle(Glow.ink)
+            .frame(width: 32, height: 32)
+            .background(Glow.paper2, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+    }
+
+    private func signal(_ title: String, _ symbol: String, _ reason: String, _ status: PermissionStatus, request: @escaping () -> Void) -> some View {
+        HStack(spacing: 12) {
+            icon(symbol)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title).font(Glow.body(14, weight: .bold))
+                Text(reason).font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
+            }
+            Spacer()
+            switch status {
+            case .granted:
+                Image(systemName: "checkmark").foregroundStyle(Glow.good)
+            case .notDetermined:
+                Button("Allow", action: request).font(Glow.body(13, weight: .heavy)).buttonStyle(.bordered)
+            case .denied:
+                Button("Settings") { permissions.openSystemSettings() }.font(Glow.body(13, weight: .bold)).buttonStyle(.bordered)
+            }
+        }
+    }
+
+    private func link<Destination: View>(_ title: String, _ symbol: String, _ value: String,
+                                         @ViewBuilder destination: @escaping () -> Destination) -> some View {
+        NavigationLink(destination: destination) {
+            HStack(spacing: 12) {
+                icon(symbol)
+                Text(title).font(Glow.body(14, weight: .bold)).foregroundStyle(Glow.ink)
+                Spacer()
+                Text(value).font(Glow.body(12.5)).foregroundStyle(Glow.inkSoft).lineLimit(1)
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Glow.inkDim)
+            }
+            .padding(14)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func row(_ title: String, _ symbol: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                icon(symbol)
+                Text(title).font(Glow.body(14, weight: .bold)).foregroundStyle(Glow.ink)
+                Spacer()
+                Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Glow.inkDim)
+            }
+            .padding(14)
+        }
+        .buttonStyle(.plain)
+    }
+}
+
+struct NotificationSettingsV2View: View {
+    @State private var budget = V2Settings.budget
+    @State private var recap = V2Settings.recapMode
+
+    var body: some View {
+        Form {
+            Section {
+                Picker("Daily nudges", selection: $budget) {
+                    ForEach(NotificationBudget.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+                .pickerStyle(.inline)
+                .labelsHidden()
+            } header: {
+                Text("How many nudges")
+            } footer: {
+                Text("At least 2 hours apart, never two in one free gap, and never guilt. If you ignore three nudges for a goal, Momentum stops nudging it and asks instead. The Sunday review doesn't count.")
+            }
+
+            Section {
+                Picker("Morning recap", selection: $recap) {
+                    ForEach(RecapMode.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                }
+            } footer: {
+                Text("Full screen only on your first open of the morning, and only when yesterday changed today's plan. Otherwise it's a small banner until midday.")
+            }
+
+            Section("Last 7 days") {
+                let week = NudgeLedger.shared.all.filter { $0.sentAt > .now.addingTimeInterval(-7 * 86_400) }
+                LabeledContent("Nudges sent", value: "\(week.count)")
+                LabeledContent("Started from a nudge", value: "\(week.filter { $0.outcome == .started }.count)")
+                if let rate = NotificationPolicy.startRate(NudgeLedger.shared.all, kind: .moment) {
+                    LabeledContent("Start rate", value: "\(Int(rate * 100))%")
+                }
+            }
+        }
+        .navigationTitle("Notifications")
+        .onChange(of: budget) { _, v in V2Settings.budget = v }
+        .onChange(of: recap) { _, v in V2Settings.recapMode = v }
+    }
+}

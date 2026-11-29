@@ -18,29 +18,51 @@ struct TodayV3View: View {
     var weatherText: String?
     var weatherSymbol: String?
     var placeText: String?
+    var weatherCondition: WeatherCondition? = nil
+    var recap: RecapData? = nil
     var onPlay: (GoalSession) -> Void
     var onOpen: (GoalSession) -> Void
     var onPlanner: () -> Void
+    var onNewGoal: () -> Void = {}
+    var onOpenRecap: () -> Void = {}
+    var onCloseRecap: () -> Void = {}
 
     @State private var dayStrip = DayStripModel()
+    @State private var momentStore = MomentStore.shared
     @Environment(\.scenePhase) private var scenePhase
 
-    private var open: [GoalSession] { sessions.filter { !$0.v2IsDone } }
+    private var context: MomentContext {
+        V2Ranking.context(now: .now, dayStrip: dayStrip, weatherCondition: weatherCondition, sessions: sessions)
+    }
+    private var open: [GoalSession] {
+        V2Ranking.order(sessions.filter { !$0.v2IsDone }, context: context)
+    }
     private var done: [GoalSession] { sessions.filter(\.v2IsDone) }
     private var ranked: [GoalSession] { Array(open.prefix(3)) }
     private var waiting: [GoalSession] { Array(open.dropFirst(3)) }
 
+    private var activeMomentName: String? {
+        momentStore.moments.first { $0.isActive(in: context) }?.name
+    }
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 60)) { context in
-            let now = context.date
+        TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            let now = timeline.date
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
+                    if let recap, !recap.isEmpty {
+                        RecapBannerV2(data: recap, onOpen: onOpenRecap, onClose: onCloseRecap)
+                            .padding(.top, 6)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
                     MomentHeader(
                         now: now,
                         placeText: placeText,
                         weatherText: weatherText,
                         weatherSymbol: weatherSymbol,
-                        chips: ranked.first?.v2ReasonChips ?? []
+                        chips: ranked.first?.v2ReasonChips ?? [],
+                        momentName: activeMomentName,
+                        onNewGoal: onNewGoal
                     )
 
                     DayStripView(
@@ -74,6 +96,7 @@ struct TodayV3View: View {
                         VStack(spacing: 8) {
                             ForEach(waiting) { session in
                                 WaitingRow(session: session, isRunning: session.id == activeSessionID,
+                                           waitingReason: V2Ranking.waitingReason(for: session, context: context),
                                            onPlay: { onPlay(session) })
                                     .onTapGesture { onOpen(session) }
                             }
@@ -130,6 +153,8 @@ private struct MomentHeader: View {
     var weatherText: String?
     var weatherSymbol: String?
     var chips: [String]
+    var momentName: String? = nil
+    var onNewGoal: () -> Void = {}
 
     private var part: (pill: String, name: String) {
         let hour = Calendar.current.component(.hour, from: now)
@@ -145,13 +170,24 @@ private struct MomentHeader: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Text(part.pill)
-                .font(Glow.label(10))
-                .tracking(1.4)
-                .padding(.horizontal, 9)
-                .padding(.vertical, 4)
-                .background(.white.opacity(0.6), in: Capsule())
-                .foregroundStyle(Glow.ink)
+            HStack {
+                Text(part.pill)
+                    .font(Glow.label(10))
+                    .tracking(1.4)
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 4)
+                    .background(.white.opacity(0.6), in: Capsule())
+                    .foregroundStyle(Glow.ink)
+                Spacer()
+                Button(action: onNewGoal) {
+                    Image(systemName: "plus")
+                        .font(.system(size: 16, weight: .black))
+                        .foregroundStyle(.white)
+                        .frame(width: 40, height: 40)
+                        .background(Glow.accent, in: Circle())
+                }
+                .accessibilityLabel("New goal")
+            }
 
             Text(now.formatted(date: .omitted, time: .shortened))
                 .font(.system(size: 46, weight: .heavy))
@@ -166,7 +202,7 @@ private struct MomentHeader: View {
             .font(Glow.body(13.5))
             .foregroundStyle(Glow.ink.opacity(0.7))
 
-            Text(part.name)
+            Text(momentName ?? part.name)
                 .font(Glow.heading(22))
                 .foregroundStyle(Glow.ink)
                 .padding(.top, 2)
@@ -343,6 +379,7 @@ private struct CompactCard: View {
 private struct WaitingRow: View {
     let session: GoalSession
     let isRunning: Bool
+    var waitingReason: String? = nil
     let onPlay: () -> Void
 
     var body: some View {
@@ -359,7 +396,7 @@ private struct WaitingRow: View {
                     if pace?.isBehind == true { CatchUpTag(onGradient: false) }
                 }
                 HStack(spacing: 4) {
-                    if let reason = session.v2Reason { Text(reason).lineLimit(1) }
+                    if let reason = waitingReason ?? session.v2Reason { Text(reason).lineLimit(1) }
                     if session.goal?.screenTimeBlockingEnabled == true {
                         Image(systemName: "key.fill").font(.system(size: 9, weight: .bold))
                     }

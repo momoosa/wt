@@ -28,6 +28,8 @@ struct DayStripGap: Identifiable, Hashable {
 final class DayStripModel {
     private(set) var busy: [DayStripBusy] = []
     private(set) var hasCalendarAccess = false
+    /// An event today at an office / travel location (from the event's location field, never its title).
+    private(set) var hasOfficeEvent = false
     private let store = EKEventStore()
 
     let startHour = 6
@@ -36,13 +38,19 @@ final class DayStripModel {
     func load(for date: Date = .now) {
         let status = EKEventStore.authorizationStatus(for: .event)
         hasCalendarAccess = (status == .fullAccess)
-        guard hasCalendarAccess else { busy = []; return }
+        guard hasCalendarAccess else { busy = []; hasOfficeEvent = false; return }
 
         let cal = Calendar.current
         let dayStart = cal.date(bySettingHour: startHour, minute: 0, second: 0, of: date) ?? date
         let dayEnd = cal.date(bySettingHour: endHour, minute: 0, second: 0, of: date) ?? date
         let predicate = store.predicateForEvents(withStart: dayStart, end: dayEnd, calendars: nil)
-        busy = store.events(matching: predicate)
+        let events = store.events(matching: predicate)
+        let officeWords = ["office", "kantoor", "hq", "campus", "airport", "station", "train"]
+        hasOfficeEvent = events.contains { e in
+            guard let loc = e.location?.lowercased(), !loc.isEmpty else { return false }
+            return officeWords.contains { loc.contains($0) }
+        }
+        busy = events
             .filter { !$0.isAllDay && $0.availability != .free }
             .map { DayStripBusy(start: max($0.startDate, dayStart), end: min($0.endDate, dayEnd)) }
             .sorted { $0.start < $1.start }

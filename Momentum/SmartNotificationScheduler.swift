@@ -194,6 +194,9 @@ public class SmartNotificationScheduler: ObservableObject {
         let notificationDate = calendar.date(byAdding: .minute, value: minutesOffset, to: sessionDate) ?? sessionDate
         
         let notificationComponents = calendar.dateComponents([.year, .month, .day, .hour, .minute], from: notificationDate)
+
+        // v2 notification policy: budget, spacing, back-off (README §7). No-op when v2 is off.
+        guard V2NotificationGate.shouldSchedule(goalID: UUID(uuidString: session.id), at: notificationDate) else { return }
         
         let content = UNMutableNotificationContent()
         
@@ -205,6 +208,13 @@ public class SmartNotificationScheduler: ObservableObject {
             content.body = "Let's spend \(session.suggestedDuration) minutes on this"
         }
         
+        if V2Settings.isEnabled {
+            let v2 = V2NotificationGate.content(goalTitle: session.goalTitle, minutes: session.suggestedDuration,
+                                                momentName: nil, reason: session.reasoning.isEmpty ? nil : session.reasoning)
+            content.title = v2.title
+            content.body = v2.body
+            content.interruptionLevel = .active
+        }
         content.sound = .default
         content.categoryIdentifier = "goal-session"
         content.userInfo = [

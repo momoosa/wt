@@ -155,6 +155,12 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     // Handle notification taps
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+        // v2: launch source for recap rules + notification ledger (no-op when v2 is off)
+        UserDefaults.v2.set(response.actionIdentifier == UNNotificationDefaultActionIdentifier
+                            ? LaunchSource.notificationBody.rawValue
+                            : LaunchSource.notificationAction.rawValue,
+                            forKey: V2Keys.lastLaunchSource)
+        V2NotificationGate.record(actionIdentifier: response.actionIdentifier, userInfo: userInfo)
         
         // Handle different notification types
         if let goalId = userInfo["goalId"] as? String {
@@ -301,6 +307,7 @@ struct MomentumApp: App {
                         dayChangeTimer = nil
                     }
                     .onOpenURL { url in
+                        UserDefaults.v2.set(LaunchSource.deepLink.rawValue, forKey: V2Keys.lastLaunchSource)
                         handleURL(url)
                     }
                 

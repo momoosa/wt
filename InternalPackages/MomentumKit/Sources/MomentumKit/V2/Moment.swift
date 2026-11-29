@@ -1,0 +1,292 @@
+//
+//  Moment.swift
+//  MomentumKit — v2
+//
+//  Moments decide *when* goals surface (README §3). Triggers live only here;
+//  goals carry limits, themes carry colour / icon / paired apps.
+//  Plain Codable values — persisted as JSON by the app (no SwiftData schema change).
+//
+
+import Foundation
+
+// MARK: - Themes
+
+/// The seven v2 themes. Mirrors the app's `GlowTheme` (which adds colours).
+public enum MomentTheme: String, Codable, CaseIterable, Sendable, Hashable {
+    case focus, learn, move, create, meditate, chores, side
+
+    public var displayName: String {
+        switch self {
+        case .focus: "Focus"
+        case .learn: "Learning"
+        case .move: "Movement"
+        case .create: "Creative"
+        case .meditate: "Mindfulness"
+        case .chores: "Chores"
+        case .side: "Side project"
+        }
+    }
+}
+
+// MARK: - Conditions
+
+public enum MomentPlace: String, Codable, CaseIterable, Sendable {
+    case home, work, gym, out
+    public var displayName: String { rawValue.capitalized }
+}
+
+public enum MomentWeather: String, Codable, CaseIterable, Sendable {
+    case dry, rain, sun, cold, warm
+    public var displayName: String { rawValue.capitalized }
+}
+
+public enum MomentFocus: String, Codable, CaseIterable, Sendable {
+    case work, personal, sleep, fitness, reading
+    public var displayName: String { rawValue.capitalized }
+}
+
+public enum MomentMood: String, Codable, CaseIterable, Sendable {
+    case low, ok, high
+}
+
+/// One condition a moment tests (README §3.2). All of a moment's conditions must hold.
+public enum MomentCondition: Codable, Hashable, Sendable {
+    case place(MomentPlace)
+    /// Minutes since midnight; `days` uses Calendar weekday numbers (1 = Sunday). Empty = every day.
+    case timeWindow(start: Int, end: Int, days: Set<Int>)
+    case weather(MomentWeather)
+    case freeGap(minMinutes: Int)
+    /// Fires for `windowMinutes` after a meeting ends, if at least `minGap` minutes are free.
+    case afterMeetingEnds(minGap: Int, windowMinutes: Int)
+    case wfhDay
+    case focus(MomentFocus)
+    case ringsBelow(exerciseMinutes: Int)
+    case mood(MomentMood)
+    case beforeBedtime(minutes: Int)
+    case afterGoalCompleted(goalID: UUID, withinMinutes: Int)
+
+    public var label: String {
+        switch self {
+        case .place(let p): return p.displayName
+        case .timeWindow(let s, let e, let days):
+            let range = "\(Self.hhmm(s))–\(Self.hhmm(e))"
+            if days.isEmpty { return range }
+            if days == [2, 3, 4, 5, 6] { return "Weekdays \(range)" }
+            if days == [1, 7] { return "Weekends \(range)" }
+            return range
+        case .weather(let w): return w.displayName
+        case .freeGap(let m): return "\(m)+ min free"
+        case .afterMeetingEnds(let g, _): return "After a meeting · \(g)+ min free"
+        case .wfhDay: return "Work-from-home day"
+        case .focus(let f): return "\(f.displayName) Focus"
+        case .ringsBelow(let m): return "Under \(m) exercise min"
+        case .mood(let m): return "Feeling \(m.rawValue)"
+        case .beforeBedtime(let m): return "\(m) min before bed"
+        case .afterGoalCompleted: return "After another goal"
+        }
+    }
+
+    public var symbol: String {
+        switch self {
+        case .place: "location.fill"
+        case .timeWindow: "clock.fill"
+        case .weather: "cloud.sun.fill"
+        case .freeGap, .afterMeetingEnds: "calendar"
+        case .wfhDay: "house.fill"
+        case .focus: "moon.fill"
+        case .ringsBelow: "figure.walk"
+        case .mood: "face.smiling"
+        case .beforeBedtime: "bed.double.fill"
+        case .afterGoalCompleted: "link"
+        }
+    }
+
+    static func hhmm(_ minutes: Int) -> String {
+        String(format: "%02d:%02d", (minutes / 60) % 24, minutes % 60)
+    }
+}
+
+// MARK: - Context snapshot
+
+/// Everything a moment can test, captured at one instant. Unknown signals are nil
+/// and make conditions that need them false (never "probably true").
+public struct MomentContext: Sendable {
+    public var now: Date
+    public var place: MomentPlace?
+    public var weather: MomentWeather?
+    public var freeMinutesNow: Int?
+    public var minutesSinceMeetingEnded: Int?
+    public var isWFHDay: Bool
+    public var focus: MomentFocus?
+    public var exerciseMinutesToday: Int?
+    public var mood: MomentMood?
+    public var minutesToBedtime: Int?
+    /// Goal ID → when it was completed today.
+    public var completedToday: [UUID: Date]
+
+    public init(
+        now: Date = .now,
+        place: MomentPlace? = nil,
+        weather: MomentWeather? = nil,
+        freeMinutesNow: Int? = nil,
+        minutesSinceMeetingEnded: Int? = nil,
+        isWFHDay: Bool = false,
+        focus: MomentFocus? = nil,
+        exerciseMinutesToday: Int? = nil,
+        mood: MomentMood? = nil,
+        minutesToBedtime: Int? = nil,
+        completedToday: [UUID: Date] = [:]
+    ) {
+        self.now = now
+        self.place = place
+        self.weather = weather
+        self.freeMinutesNow = freeMinutesNow
+        self.minutesSinceMeetingEnded = minutesSinceMeetingEnded
+        self.isWFHDay = isWFHDay
+        self.focus = focus
+        self.exerciseMinutesToday = exerciseMinutesToday
+        self.mood = mood
+        self.minutesToBedtime = minutesToBedtime
+        self.completedToday = completedToday
+    }
+}
+
+extension MomentCondition {
+    public func holds(in ctx: MomentContext, calendar: Calendar = .current) -> Bool {
+        switch self {
+        case .place(let p):
+            return ctx.place == p
+        case .timeWindow(let start, let end, let days):
+            let comps = calendar.dateComponents([.hour, .minute, .weekday], from: ctx.now)
+            let minute = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            if !days.isEmpty, let wd = comps.weekday, !days.contains(wd) { return false }
+            return start <= end ? (minute >= start && minute < end) : (minute >= start || minute < end)
+        case .weather(let w):
+            return ctx.weather == w
+        case .freeGap(let min):
+            return (ctx.freeMinutesNow ?? 0) >= min
+        case .afterMeetingEnds(let minGap, let window):
+            guard let since = ctx.minutesSinceMeetingEnded else { return false }
+            return since <= window && (ctx.freeMinutesNow ?? 0) >= minGap
+        case .wfhDay:
+            return ctx.isWFHDay
+        case .focus(let f):
+            return ctx.focus == f
+        case .ringsBelow(let m):
+            guard let ex = ctx.exerciseMinutesToday else { return false }
+            return ex < m
+        case .mood(let m):
+            return ctx.mood == m
+        case .beforeBedtime(let m):
+            guard let toBed = ctx.minutesToBedtime else { return false }
+            return toBed >= 0 && toBed <= m
+        case .afterGoalCompleted(let id, let within):
+            guard let at = ctx.completedToday[id] else { return false }
+            let minutes = ctx.now.timeIntervalSince(at) / 60
+            return minutes >= 0 && minutes <= Double(within)
+        }
+    }
+}
+
+// MARK: - Moment
+
+public struct Moment: Codable, Hashable, Identifiable, Sendable {
+    public var id: UUID
+    public var name: String
+    public var isEnabled: Bool
+    public var conditions: [MomentCondition]
+    public var includedThemes: Set<MomentTheme>
+    public var includedGoals: Set<UUID>
+    public var excludedGoals: Set<UUID>
+    /// Optional distraction lock while a nudge from this moment waits.
+    public var locksDistractions: Bool
+    /// Max nudges per day from this moment (calendar moments default to 2).
+    public var maxNudgesPerDay: Int
+
+    public init(
+        id: UUID = UUID(),
+        name: String,
+        isEnabled: Bool = true,
+        conditions: [MomentCondition],
+        includedThemes: Set<MomentTheme> = [],
+        includedGoals: Set<UUID> = [],
+        excludedGoals: Set<UUID> = [],
+        locksDistractions: Bool = false,
+        maxNudgesPerDay: Int = 2
+    ) {
+        self.id = id
+        self.name = name
+        self.isEnabled = isEnabled
+        self.conditions = conditions
+        self.includedThemes = includedThemes
+        self.includedGoals = includedGoals
+        self.excludedGoals = excludedGoals
+        self.locksDistractions = locksDistractions
+        self.maxNudgesPerDay = maxNudgesPerDay
+    }
+
+    /// Rule 1: in if added individually or via its theme, unless excluded.
+    public func includes(goalID: UUID, theme: MomentTheme) -> Bool {
+        guard !excludedGoals.contains(goalID) else { return false }
+        return includedGoals.contains(goalID) || includedThemes.contains(theme)
+    }
+
+    /// Rule 2: "via Chores" when membership comes from the theme.
+    public func membershipReason(goalID: UUID, theme: MomentTheme) -> String? {
+        guard includes(goalID: goalID, theme: theme) else { return nil }
+        return includedGoals.contains(goalID) ? nil : "via \(theme.displayName)"
+    }
+
+    /// All conditions hold. A moment with no conditions is never active.
+    public func isActive(in ctx: MomentContext, calendar: Calendar = .current) -> Bool {
+        isEnabled && !conditions.isEmpty && conditions.allSatisfy { $0.holds(in: ctx, calendar: calendar) }
+    }
+
+    /// 0…1 — share of conditions that hold, for "waiting on" reasons and ranking.
+    public func strength(in ctx: MomentContext, calendar: Calendar = .current) -> Double {
+        guard isEnabled, !conditions.isEmpty else { return 0 }
+        let held = conditions.filter { $0.holds(in: ctx, calendar: calendar) }.count
+        return Double(held) / Double(conditions.count)
+    }
+
+    /// The first condition that doesn't hold — shown as "Waiting for: …".
+    public func missingCondition(in ctx: MomentContext, calendar: Calendar = .current) -> MomentCondition? {
+        conditions.first { !$0.holds(in: ctx, calendar: calendar) }
+    }
+
+    public var summary: String { conditions.map(\.label).joined(separator: " · ") }
+}
+
+// MARK: - Evaluation across moments
+
+public enum MomentEvaluator {
+    public struct Match: Sendable {
+        public let moment: Moment
+        public let reason: String?
+    }
+
+    /// Active moments that include this goal, strongest first.
+    public static func activeMatches(goalID: UUID, theme: MomentTheme, moments: [Moment], context: MomentContext) -> [Match] {
+        moments
+            .filter { $0.includes(goalID: goalID, theme: theme) && $0.isActive(in: context) }
+            .map { Match(moment: $0, reason: $0.membershipReason(goalID: goalID, theme: theme)) }
+    }
+
+    /// Best partial match for "Waiting on a moment" rows.
+    public static func waitingReason(goalID: UUID, theme: MomentTheme, moments: [Moment], context: MomentContext) -> String? {
+        let candidates = moments.filter { $0.includes(goalID: goalID, theme: theme) && $0.isEnabled }
+        guard let best = candidates.max(by: { $0.strength(in: context) < $1.strength(in: context) }) else { return nil }
+        if let missing = best.missingCondition(in: context) {
+            return "Waits for \(missing.label.lowercased()) · \(best.name)"
+        }
+        return best.name
+    }
+
+    /// Moment-strength signal (0…1) for ranking.
+    public static func strength(goalID: UUID, theme: MomentTheme, moments: [Moment], context: MomentContext) -> Double {
+        moments
+            .filter { $0.includes(goalID: goalID, theme: theme) }
+            .map { $0.isActive(in: context) ? 1 : $0.strength(in: context) * 0.5 }
+            .max() ?? 0
+    }
+}

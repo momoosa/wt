@@ -1,0 +1,421 @@
+//
+//  GoalDetailV2View.swift
+//  Momentum — v2 design
+//
+//  README §6.4. Glow layout: goal card at the top (no streak — CATCH UP / ON PACE),
+//  START SESSION, Add entry / Skip today / Edit goal, then "Momentum noticed",
+//  this week's bars, Waits for (moments, "via theme"), intervals, paired apps.
+//  "All details" opens the classic GoalSessionDetailView.
+//
+
+import SwiftUI
+import Charts
+import MomentumKit
+
+struct GoalDetailV2View: View {
+    let goal: Goal
+    let session: GoalSession
+    let isRunning: Bool
+    var onStart: () -> Void
+    var onAddEntry: () -> Void
+    var onSkip: () -> Void
+    var onEdit: () -> Void
+    var onAllDetails: () -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var moments = MomentStore.shared
+    @State private var dismissedInsight = false
+    @State private var acceptedInsight = false
+
+    private var theme: GlowTheme { goal.glowTheme }
+    private var pace: WeeklyPace { goal.weeklyPace() }
+
+    var body: some View {
+        ScrollView {
+            VStack(spacing: 14) {
+                card
+                startButton
+                actionTiles
+                Text(remainingLine)
+                    .font(Glow.body(13))
+                    .foregroundStyle(Glow.inkSoft)
+
+                if let insight, !dismissedInsight {
+                    InsightCardV2(insight: insight, accepted: acceptedInsight,
+                                  onAccept: { apply(insight) },
+                                  onDismiss: { withAnimation { dismissedInsight = true } })
+                }
+
+                weekBars
+                waitsFor
+                if let list = goal.intervalLists?.sorted(by: { $0.orderIndex < $1.orderIndex }).first,
+                   let intervals = list.intervals, !intervals.isEmpty {
+                    intervalsSummary(list.name, intervals)
+                }
+                if goal.screenTimeBlockingEnabled || PairedAppsManager.shared.hasPairing(for: theme) {
+                    unlocksRow
+                }
+
+                Button("All details", action: onAllDetails)
+                    .font(Glow.body(14, weight: .bold))
+                    .foregroundStyle(Glow.inkSoft)
+                    .padding(.top, 4)
+            }
+            .padding(.horizontal, 18)
+            .padding(.bottom, 30)
+        }
+        .background(Glow.paper.ignoresSafeArea())
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItem(placement: .principal) {
+                Text("GOAL DETAIL").font(Glow.label(11)).tracking(1.4).foregroundStyle(Glow.inkSoft)
+            }
+            ToolbarItem(placement: .topBarTrailing) {
+                Menu {
+                    Button("Edit goal", systemImage: "pencil", action: onEdit)
+                    Button("All details", systemImage: "list.bullet", action: onAllDetails)
+                } label: { Image(systemName: "ellipsis") }
+            }
+        }
+    }
+
+    // MARK: Card
+
+    private var card: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack(spacing: 10) {
+                GlowGlyphTile(symbol: goal.glowSymbol, theme: theme, size: 40, onGradient: true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text("MOMENTUM").font(Glow.label(9.5)).tracking(1.4).opacity(0.7)
+                    Text(theme.displayName).font(Glow.heading(16))
+                }
+                Spacer()
+                Text(pace.isBehind ? "CATCH UP" : "ON PACE")
+                    .font(Glow.label(10)).tracking(1.2)
+                    .padding(.horizontal, 9).padding(.vertical, 5)
+                    .foregroundStyle(pace.isBehind ? Glow.bad : theme.ink)
+                    .background(.white.opacity(0.7), in: Capsule())
+            }
+
+            Text(goal.title)
+                .font(Glow.heading(30))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+
+            VStack(alignment: .leading, spacing: 6) {
+                GlowPaceBar(fraction: pace.fraction, fill: theme.ink, height: 8)
+                Text("\(pace.percent)% OF THIS WEEK · \(WeeklyPace.format(pace.done, unit: pace.unit, withUnit: false)) / \(WeeklyPace.format(pace.target, unit: pace.unit))".uppercased())
+                    .font(Glow.label(10)).tracking(1.1).opacity(0.8)
+            }
+
+            HStack(alignment: .top) {
+                stat("This week", WeeklyPace.format(pace.done, unit: pace.unit))
+                Spacer()
+                stat("Target", WeeklyPace.format(pace.target, unit: pace.unit))
+                Spacer()
+                stat("Sessions", sessionsText)
+            }
+
+            if PairedAppsManager.shared.hasPairing(for: theme) {
+                GlowChip(text: "Unlocks \(PairedAppsManager.shared.summary(for: theme))", systemImage: "key.fill",
+                         foreground: theme.ink, background: .white.opacity(0.45))
+            }
+        }
+        .foregroundStyle(theme.ink)
+        .padding(20)
+        .background(theme.gradient, in: RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .overlay(alignment: .bottomTrailing) {
+            Image(systemName: goal.glowSymbol)
+                .font(.system(size: 130, weight: .bold))
+                .foregroundStyle(.white.opacity(0.14))
+                .offset(x: 20, y: 24)
+                .allowsHitTesting(false)
+        }
+        .clipShape(RoundedRectangle(cornerRadius: 26, style: .continuous))
+        .shadow(color: Glow.heroShadow, radius: 15, y: 12)
+        .padding(.top, 6)
+    }
+
+    private func stat(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label.uppercased()).font(Glow.label(9.5)).tracking(1.2).opacity(0.7)
+            Text(value).font(Glow.heading(22)).monospacedDigit()
+        }
+    }
+
+    private var sessionsText: String {
+        let planned = max(goal.sessionCount ?? goal.scheduledWeekdays.count, 1)
+        return "\(pace.sessionsThisWeek) of \(planned)"
+    }
+
+    private var remainingLine: String {
+        guard pace.remaining > 0 else { return "Weekly target reached. Anything more is a bonus." }
+        let sessionMinutes = session.plannedDuration ?? max(Int((session.unifiedTargetValue / 60).rounded()), 10)
+        let left = Int((pace.remaining / 60).rounded())
+        let count = max(1, Int((Double(left) / Double(max(sessionMinutes, 1))).rounded(.up)))
+        return pace.unit.isTimeBased
+            ? "\(left) min left this week · about \(count) session\(count == 1 ? "" : "s") of \(sessionMinutes) min"
+            : pace.remainingText
+    }
+
+    // MARK: Actions
+
+    private var startButton: some View {
+        Button(action: onStart) {
+            HStack(spacing: 10) {
+                Image(systemName: isRunning ? "pause.fill" : "play.fill")
+                Text(isRunning ? "PAUSE SESSION" : "START SESSION").tracking(1.2)
+            }
+            .font(Glow.heading(16))
+            .foregroundStyle(.white)
+            .frame(maxWidth: .infinity, minHeight: 60)
+            .background(theme.ink, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        }
+        .buttonStyle(.plain)
+    }
+
+    private var actionTiles: some View {
+        HStack(spacing: 10) {
+            tile("Add entry", "plus", onAddEntry)
+            tile("Skip today", "forward", onSkip)
+            tile("Edit goal", "pencil", onEdit)
+        }
+    }
+
+    private func tile(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            VStack(spacing: 6) {
+                Image(systemName: symbol).font(.system(size: 18, weight: .bold))
+                Text(title.uppercased()).font(Glow.label(10)).tracking(1)
+            }
+            .foregroundStyle(Glow.ink)
+            .frame(maxWidth: .infinity, minHeight: 72)
+            .glowCard(radius: 16)
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: Insight
+
+    private var insight: Insight? {
+        let cutoff = Calendar.current.date(byAdding: .day, value: -28, to: .now) ?? .now
+        let recent = (goal.goalSessions ?? []).filter { ($0.day?.startDate ?? .distantPast) >= cutoff }
+        let samples: [SessionSample] = recent.flatMap { s -> [SessionSample] in
+            let hist = s.historicalSessions
+            if hist.isEmpty {
+                // Untouched planned day: count as an unfinished afternoon slot only if it was planned.
+                guard let planned = s.plannedStartTime else { return [] }
+                return [SessionSample(start: planned, minutes: 0, completed: false)]
+            }
+            return hist.map { SessionSample(start: $0.startDate, minutes: $0.duration / 60, completed: s.hasMetDailyTarget) }
+        }
+        if let t = InsightEngine.timeOfDayInsight(goalTitle: goal.title, samples: samples) { return t }
+
+        let policy = NotificationPolicy(budget: V2Settings.budget)
+        if let n = InsightEngine.ignoredNudgesInsight(goalTitle: goal.title,
+                                                      backedOff: policy.isGoalBackedOff(goal.id, history: NudgeLedger.shared.all)) {
+            return n
+        }
+        return InsightEngine.targetInsight(goalTitle: goal.title,
+                                           weeklyMinutes: weeklyMinutesHistory(weeks: 4),
+                                           targetMinutes: Int(goal.unifiedWeeklyTarget / 60))
+    }
+
+    private func weeklyMinutesHistory(weeks: Int) -> [Int] {
+        let cal = Calendar.current
+        return (1...weeks).reversed().compactMap { back -> Int? in
+            guard let ref = cal.date(byAdding: .weekOfYear, value: -back, to: .now),
+                  let week = cal.dateInterval(of: .weekOfYear, for: ref) else { return nil }
+            let total = (goal.goalSessions ?? [])
+                .filter { week.contains($0.day?.startDate ?? .distantPast) }
+                .reduce(0.0) { $0 + $1.elapsedTime }
+            return Int(total / 60)
+        }
+    }
+
+    private func apply(_ insight: Insight) {
+        switch insight.change {
+        case .moveToDayPart(let part):
+            let window: (Int, Int) = switch part {
+            case .morning: (6 * 60, 12 * 60)
+            case .afternoon: (12 * 60, 17 * 60)
+            case .evening: (17 * 60, 22 * 60)
+            }
+            moments.upsert(Moment(name: "\(goal.title) · \(part.displayName)",
+                                  conditions: [.timeWindow(start: window.0, end: window.1, days: [])],
+                                  includedGoals: [goal.id]))
+        case .lowerTarget(let minutes):
+            let days = Double(goal.hasSchedule ? max(goal.scheduledWeekdays.count, 1) : 7)
+            goal.unifiedDailyTarget = Double(minutes * 60) / days
+            goal.perDayTargets = [:]
+        case .pauseNudges:
+            V2Settings.silence(goalID: goal.id, until: .now.addingTimeInterval(7 * 86_400))
+        }
+        withAnimation { acceptedInsight = true }
+    }
+
+    // MARK: Week bars
+
+    private var weekBars: some View {
+        let cal = Calendar.current
+        let week = cal.dateInterval(of: .weekOfYear, for: .now)
+        let days: [(String, Double)] = (0..<7).map { offset in
+            let date = cal.date(byAdding: .day, value: offset, to: week?.start ?? .now) ?? .now
+            let minutes = (goal.goalSessions ?? [])
+                .filter { cal.isDate($0.day?.startDate ?? .distantPast, inSameDayAs: date) }
+                .reduce(0.0) { $0 + $1.elapsedTime } / 60
+            return (date.formatted(.dateTime.weekday(.narrow)), minutes)
+        }
+        return VStack(alignment: .leading, spacing: 10) {
+            GlowSectionLabel(text: "This week")
+            Chart(Array(days.enumerated()), id: \.offset) { item in
+                BarMark(x: .value("Day", "\(item.offset)\(item.element.0)"),
+                        y: .value("Minutes", item.element.1))
+                    .foregroundStyle(theme.gradient)
+                    .cornerRadius(5)
+            }
+            .chartXAxis {
+                AxisMarks { value in
+                    AxisValueLabel {
+                        if let s = value.as(String.self) { Text(String(s.dropFirst())) }
+                    }
+                }
+            }
+            .chartYAxis(.hidden)
+            .frame(height: 110)
+        }
+        .padding(16)
+        .glowCard()
+    }
+
+    // MARK: Waits for
+
+    private var waitsFor: some View {
+        let list = moments.moments(for: goal)
+        return VStack(alignment: .leading, spacing: 10) {
+            GlowSectionLabel(text: "Waits for")
+            if list.isEmpty {
+                Text("No moment yet — it'll be offered whenever it fits.")
+                    .font(Glow.body(13)).foregroundStyle(Glow.inkSoft)
+            }
+            ForEach(list, id: \.0.id) { entry in
+                let moment = entry.0
+                let via = entry.1
+                HStack(spacing: 10) {
+                    Image(systemName: moment.conditions.first?.symbol ?? "sparkles")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(theme.ink)
+                        .frame(width: 30, height: 30)
+                        .background(theme.tint, in: Circle())
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 6) {
+                            Text(moment.name).font(Glow.body(14, weight: .bold))
+                            if let via { Text("(\(via))").font(Glow.body(12)).foregroundStyle(Glow.inkSoft) }
+                        }
+                        Text(moment.summary).font(Glow.body(12)).foregroundStyle(Glow.inkSoft).lineLimit(1)
+                    }
+                    Spacer()
+                    if !moment.isEnabled { Text("Off").font(Glow.label(10)).foregroundStyle(Glow.inkSoft) }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glowCard()
+    }
+
+    private func intervalsSummary(_ name: String, _ intervals: [Interval]) -> some View {
+        let sorted = intervals.sorted { $0.orderIndex < $1.orderIndex }
+        let total = sorted.reduce(0) { $0 + $1.durationSeconds }
+        return VStack(alignment: .leading, spacing: 8) {
+            GlowSectionLabel(text: "Intervals · \(name.isEmpty ? "Routine" : name)")
+            Text("\(sorted.count) steps · \(total / 60) min").font(Glow.body(14, weight: .bold))
+            Text(sorted.prefix(6).map(\.name).joined(separator: " → "))
+                .font(Glow.body(12)).foregroundStyle(Glow.inkSoft).lineLimit(2)
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glowCard()
+    }
+
+    private var unlocksRow: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "key.fill").foregroundStyle(theme.ink)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Unlocks while you work").font(Glow.body(14, weight: .bold))
+                Text(PairedAppsManager.shared.hasPairing(for: theme)
+                     ? "\(PairedAppsManager.shared.summary(for: theme)) open only during \(theme.displayName) sessions"
+                     : "Blocked apps stay locked until this goal is done")
+                    .font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
+            }
+            Spacer()
+        }
+        .padding(16)
+        .glowCard()
+    }
+}
+
+// MARK: - Insight card
+
+struct InsightCardV2: View {
+    let insight: Insight
+    var accepted = false
+    var compact = false
+    var onAccept: () -> Void
+    var onDismiss: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "sparkle")
+                    .font(.system(size: 11, weight: .black))
+                    .foregroundStyle(.white)
+                    .frame(width: 22, height: 22)
+                    .background(Glow.accent, in: Circle())
+                Text("MOMENTUM NOTICED").font(Glow.label(10.5)).tracking(1.4).foregroundStyle(Color(glowHex: 0xC0577F))
+            }
+
+            if accepted {
+                Text("Done — Momentum will use that from now on.")
+                    .font(Glow.body(15, weight: .bold)).foregroundStyle(Glow.ink)
+            } else {
+                (Text(insight.good + " ").foregroundColor(Glow.good)
+                 + Text(insight.weak ?? "").foregroundColor(Glow.bad))
+                    .font(Glow.heading(17))
+                Text(insight.question).font(Glow.body(13.5)).foregroundStyle(Glow.inkSoft)
+                HStack(spacing: 8) {
+                    Button(action: onAccept) {
+                        Text(insight.actionTitle)
+                            .font(Glow.body(14, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 16).padding(.vertical, 11)
+                            .background(Glow.ink, in: Capsule())
+                    }
+                    Button("Dismiss", action: onDismiss)
+                        .font(Glow.body(14, weight: .bold))
+                        .foregroundStyle(Glow.inkSoft)
+                        .padding(.horizontal, 10)
+                }
+                .buttonStyle(.plain)
+            }
+
+            if !compact, !insight.completionByPart.isEmpty {
+                Divider().padding(.vertical, 2)
+                Text("COMPLETION BY TIME OF DAY").font(Glow.label(9.5)).tracking(1.3).foregroundStyle(Glow.inkSoft)
+                ForEach(DayPart.allCases, id: \.self) { part in
+                    if let rate = insight.completionByPart[part] {
+                        HStack {
+                            Text(part.displayName).font(Glow.body(12.5)).frame(width: 80, alignment: .leading)
+                            GlowPaceBar(fraction: rate, track: Glow.paper2,
+                                        fill: rate >= 0.7 ? Glow.good : (rate >= 0.4 ? Color(glowHex: 0xD99A1E) : Glow.bad))
+                            Text("\(Int(rate * 100))%").font(Glow.body(12, weight: .bold)).frame(width: 40, alignment: .trailing)
+                        }
+                    }
+                }
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glowCard()
+    }
+}

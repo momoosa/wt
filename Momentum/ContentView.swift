@@ -101,13 +101,14 @@ struct ContentView: View {
     @State var scrollOffset: CGFloat = 0
     
     // Permissions
-    @State private var permissionsViewModel = AppPermissionsViewModel()
+    @State var permissionsViewModel = AppPermissionsViewModel()
     
     // Shared session actions for child views (eliminates callback prop drilling)
     @State var sessionActions = SessionActions()
 
     // v2 design (Momentum/V2) — Settings → Design
     @AppStorage("useV2Design") var useV2Design = false
+    @State var v2 = V2UIState()
     
     // Pending celebration data (held until NowPlayingView fullScreenCover dismisses)
     @State var pendingCelebrationData: CelebrationData?
@@ -134,7 +135,7 @@ struct ContentView: View {
             set: { navigation.selectedTab = $0 }
         )) {
             // MARK: Home Tab
-            Tab("Home", systemImage: "house.fill", value: AppTab.home) {
+            Tab(useV2Design ? "Today" : "Home", systemImage: useV2Design ? "sun.max.fill" : "house.fill", value: AppTab.home) {
                 NavigationStack {
                     if useV2Design {
                         todayV3Content
@@ -146,10 +147,15 @@ struct ContentView: View {
 
             // MARK: Goals Tab
             Tab("Goals", systemImage: "target", value: AppTab.goals) {
-                AllGoalsView(goals: goals, timerManager: timerManager, showsDoneButton: false)
+                if useV2Design {
+                    NavigationStack { goalsTabV2Content }
+                } else {
+                    AllGoalsView(goals: goals, timerManager: timerManager, showsDoneButton: false)
+                }
             }
 
-            // MARK: Plan Tab
+            // MARK: Plan Tab (v1 only — v2 uses the planner bar on Today)
+            if !useV2Design {
             Tab("Plan", systemImage: "calendar", value: AppTab.plan) {
                 NavigationStack {
                     PlanTabView(
@@ -162,9 +168,14 @@ struct ContentView: View {
                 }
             }
             
-            // MARK: Analytics Tab
-            Tab("Analytics", systemImage: "chart.bar.fill", value: AppTab.analytics) {
+            }
+
+            // MARK: Analytics Tab (Stats in v2)
+            Tab(useV2Design ? "Stats" : "Analytics", systemImage: "chart.bar.fill", value: AppTab.analytics) {
                 NavigationStack {
+                    if useV2Design {
+                        statsV2Content
+                    } else {
                     DayOverviewView(
                         day: day,
                         sessions: Array(sessions),
@@ -175,10 +186,16 @@ struct ContentView: View {
                         selectedSession: $navigation.selectedSession,
                         sessionToLogManually: $navigation.sessionToLogManually
                     )
+                    }
                 }
             }
             
-            // MARK: Search Tab
+            // MARK: Me Tab (v2) / Search Tab (v1)
+            if useV2Design {
+                Tab("Me", systemImage: "person.crop.circle", value: AppTab.me) {
+                    NavigationStack { meV2Content }
+                }
+            } else {
             Tab("Search", systemImage: "magnifyingglass", value: AppTab.search) {
                 NavigationStack {
                     SearchSheet(
@@ -193,8 +210,18 @@ struct ContentView: View {
                     )
                 }
             }
+            }
         }
         .environment(\.sessionActions, sessionActions)
+        // v2 layer — every hook is a no-op while the v2 design is off
+        .fullScreenCover(isPresented: $v2.showRecap) { v2RecapCover }
+        .fullScreenCover(isPresented: $v2.showOnboarding) { v2OnboardingCover }
+        .onChange(of: v2ActiveKey) { _, _ in v2SessionChanged() }
+        .onChange(of: useV2Design) { _, on in
+            if on { v2OnAppear() } else { PairedAppsManager.shared.lockAll() }
+            if !on && navigation.selectedTab == .me { navigation.selectedTab = .home }
+        }
+        .task { v2OnAppear() }
         // Plan button + mini player live in the tab bar's native bottom-accessory
         // slot (iOS 26) so they sit cleanly above the tab bar instead of floating
         // over it. Extracted to BottomAccessoryBarView so timer ticks only re-render
@@ -206,7 +233,7 @@ struct ContentView: View {
                 navigation: navigation,
                 planningViewModel: planningViewModel,
                 weatherManager: weatherManager,
-                showPlanButton: navigation.selectedTab == .home && !cachedFilteredSessions.isEmpty,
+                showPlanButton: !useV2Design && navigation.selectedTab == .home && !cachedFilteredSessions.isEmpty,
                 isMiniPlayerVisible: $isMiniPlayerVisible,
                 onTimerToggle: { session in handleTimerToggle(for: session) },
                 onShowPlannerSheet: { navigation.showPlannerSheet = true }
@@ -248,6 +275,7 @@ struct ContentView: View {
             sessionActions.isSyncingHealthKit = newValue
         }
         .onChange(of: scenePhase) { oldPhase, newPhase in
+            if newPhase == .active { v2BecameActive() }
             if newPhase == .active && oldPhase != .active {
                 syncHealthKitData()
                 // Returning to the app on a new day surfaces the plan-ahead once.
@@ -318,6 +346,9 @@ struct ContentView: View {
             nowPlayingView
         }
         .sheet(item: $navigation.celebrationData) { data in
+            if useV2Design {
+                sessionCompleteV2(data)
+            } else {
             SessionCompleteSheet(
                 celebrationData: data,
                 onStartSuggested: { session in
@@ -335,6 +366,7 @@ struct ContentView: View {
             )
             .presentationDetents([.medium])
             .presentationDragIndicator(.visible)
+            }
         }
         .sheet(isPresented: $navigation.showSettings) {
             settingsSheet
