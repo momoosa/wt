@@ -20,6 +20,7 @@ struct SettingsView: View {
     @AppStorage("showProgressTile") private var showProgressTile: Bool = true
     @AppStorage("showWeatherTile") private var showWeatherTile: Bool = true
     @AppStorage("showCalendarTile") private var showCalendarTile: Bool = true
+    @AppStorage("useV2Design") private var useV2Design: Bool = false
     @State private var showingRemindersImport = false
     
     @State private var showingWeeklyRecap = false
@@ -27,6 +28,19 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                Section {
+                    Toggle(isOn: $useV2Design) {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Momentum v2 design")
+                            Text("Glow look: new Today and Now playing (preview)")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                } header: {
+                    Text("Design")
+                }
+
                 
                 Section {
                     Button {

@@ -35,6 +35,7 @@
       "path": "Momentum",
       "children": [
         { "kind": "folder", "path": "Main", "target-membership": [ "Momentum" ] },
+        { "kind": "folder", "path": "V2", "target-membership": [ "Momentum" ] },
         {
           "kind": "group",
           "path": "Screentime",

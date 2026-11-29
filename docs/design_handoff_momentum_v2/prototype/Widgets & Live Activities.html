@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — Widgets & Live Activities</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <a href="Main.html" style="position:fixed;top:14px;right:14px;z-index:9999;display:inline-flex;align-items:center;gap:7px;padding:8px 13px;border-radius:11px;background:#1c1c1e;color:#fff;font-family:'Inter Tight',sans-serif;font-size:12px;font-weight:700;letter-spacing:-0.1px;text-decoration:none;box-shadow:0 4px 16px rgba(30,20,15,0.22)">← App explorations</a>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+  <script src="goals-data.js"></script>
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="glow-kit.jsx"></script>
+  <script type="text/babel" src="widgets.jsx"></script>
+  <script type="text/babel" src="widgets-interactive.jsx"></script>
+  <script type="text/babel" src="widget-scenes.jsx"></script>
+
+  <script type="text/babel" data-presets="react">
+    function PhoneBezel({ children, width = 390, height = 844, indicatorLight = false, frameColor = '#1a1a1a', island = true }) {
+      return (
+        <div style={{
+          width: width + 14, height: height + 14, padding: 7, boxSizing: 'border-box',
+          borderRadius: 56, background: frameColor, position: 'relative',
+          boxShadow: '0 1px 1px rgba(255,255,255,0.4) inset, 0 -1px 1px rgba(0,0,0,0.4) inset, 0 24px 64px rgba(30,20,15,0.18)',
+        }}>
+          <div style={{ width: '100%', height: '100%', borderRadius: 48, overflow: 'hidden', position: 'relative', background: '#000' }}>
+            {children}
+            {island && <div style={{ position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)', width: 122, height: 36, borderRadius: 22, background: '#000', zIndex: 200, pointerEvents: 'none' }}/>}
+            <div style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', width: 134, height: 5, borderRadius: 100, zIndex: 200, pointerEvents: 'none', background: indicatorLight ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.28)' }}/>
+          </div>
+        </div>
+      );
+    }
+
+    const PHONE_W = 390, PHONE_H = 844;
+    const ART_W = PHONE_W + 14, ART_H = PHONE_H + 14;
+    const S = window.GlowWidgetScenes;
+
+    function App() {
+      return (
+        <DesignCanvas minScale={0.12} maxScale={2}>
+          <DCSection id="home" title="Home Screen widgets"
+            subtitle="Small, medium and large families on a real Home Screen — pastel category gradients, the shared glyph + ring + flame vocabulary, paper surfaces.">
+            <DCArtboard id="home-mixed" label="Home Screen — medium + small" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><S.HomeScreenMixed/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="home-large" label="Home Screen — large 'Today's plan'" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><S.HomeScreenLarge/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="home-top3" label="Home Screen — large 'Top 3 picks'" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><S.HomeScreenTop3/></PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="lock" title="Lock Screen & Live Activity"
+            subtitle="Inline, circular and rectangular complications around the clock, plus the running-session Live Activity as a lock-screen banner.">
+            <DCArtboard id="lock-screen" label="Lock Screen — complications + Live Activity" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}><S.LockScreen/></PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="island" title="Dynamic Island"
+            subtitle="The active focus session in the Dynamic Island: compact pill, minimal, and the long-press expanded view with pause / end controls.">
+            <DCArtboard id="di-states" label="Live Activity — Dynamic Island states" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} island={false}><S.DynamicIslandStates/></PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="interactive" title="Interactive widgets"
+            subtitle="iOS 17 App Intents — buttons & toggles run without opening the app. Every artboard here is live: start a session, check off the plan, tick the checklist, drive the Live Activity. The timers actually tick.">
+            <DCArtboard id="ix-gallery" label="Interactive set — tap anything" width={900} height={760}>
+              <S.IXGallery/>
+            </DCArtboard>
+            <DCArtboard id="ix-home" label="Home Screen — tap to start a session" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><S.IXStartHome/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="ix-lock" label="Lock Screen — live session controls" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}><S.IXLockLive/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="ix-island" label="Dynamic Island — interactive expanded" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} island={false}><S.IXDynamicIsland/></PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="gallery" title="Gallery"
+            subtitle="Every widget family isolated at true point size — the spec sheet.">
+            <DCArtboard id="widget-gallery" label="All widgets — true size" width={900} height={1000}>
+              <S.Gallery/>
+            </DCArtboard>
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

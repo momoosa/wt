@@ -1,0 +1,140 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — main design (handoff v2)</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <script src="goals-data.js"></script>
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="glow-kit.jsx"></script>
+  <script type="text/babel" src="planner-sheet.jsx"></script>
+  <script type="text/babel" src="onboarding-alt.jsx"></script>
+  <script type="text/babel" src="today-moment.jsx"></script>
+  <script type="text/babel" src="session-v2.jsx"></script>
+  <script type="text/babel" src="main-app.jsx"></script>
+  <script type="text/babel" data-presets="react">
+    // Slim iPhone bezel — the directions render their own status bars, so this
+    // just gives them rounded corners + dynamic island + home indicator.
+    function PhoneBezel({ children, width = 390, height = 844, indicatorLight = false, frameColor = '#1a1a1a' }) {
+      return (
+        <div style={{
+          width: width + 14, height: height + 14, padding: 7, boxSizing: 'border-box',
+          borderRadius: 56, background: frameColor, position: 'relative',
+          boxShadow: '0 1px 1px rgba(255,255,255,0.4) inset, 0 -1px 1px rgba(0,0,0,0.4) inset, 0 24px 64px rgba(30,20,15,0.18)',
+        }}>
+          <div style={{
+            width: '100%', height: '100%', borderRadius: 48, overflow: 'hidden',
+            position: 'relative', background: '#000',
+          }}>
+            {children}
+            {/* Dynamic island */}
+            <div style={{
+              position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)',
+              width: 122, height: 36, borderRadius: 22, background: '#000', zIndex: 200,
+              pointerEvents: 'none',
+            }}/>
+            {/* Home indicator */}
+            <div style={{
+              position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
+              width: 134, height: 5, borderRadius: 100, zIndex: 200, pointerEvents: 'none',
+              background: indicatorLight ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.28)',
+            }}/>
+          </div>
+        </div>
+      );
+    }
+
+    const PHONE_W = 390, PHONE_H = 844;
+    const ART_W = PHONE_W + 14, ART_H = PHONE_H + 14;
+
+    function App() {
+      return (
+        <DesignCanvas minScale={0.18} maxScale={2}>
+          <DCSection id="main" title="Momentum — main design"
+            subtitle="Current + Alt, merged by your decisions: Glow look, Alt onboarding with the morph, Today v3, Now playing v2 with intervals, Alt goal detail and goals list with Moments, Glow recap + Alt per-goal review, one quiet nudge, Alt-led paywall, paired apps, no points. From TR: Momentum-noticed insights, morning recap, catch-up markers, portfolio Stats, dark mode start. The sections below are the explorations it came from.">
+            <DCArtboard id="main-full" label="Main prototype — onboarding → paywall → app" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <MomentumMainApp withOnboarding={true}/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-app" label="Main prototype — app (Today · Goals · Stats · Me; tap a goal or play)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <MomentumMainApp withOnboarding={false}/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-recap" label="Morning recap + plan — first open of the day (from TR)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <RecapV2/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-goal" label="Goal detail — weekly framing (Alt) + Momentum noticed (TR)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <GoalDetailV2 id="guitar" onBack={() => {}} onStart={() => {}}/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-review" label="Weekly review — Glow recap + Alt Keep / Lower / Raise" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <ReviewV2/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-stats" label="Stats — portfolio-style total, change and trend (from TR), Log folded in" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <StatsV2 onReview={() => {}}/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-paywall" label="Paywall — Alt’s personal-proof hero + Glow plan picker" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={false}>
+                <PaywallV2/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-nudge" label="Lock-screen nudge — one quiet notification (Alt)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}>
+                <NudgeV2/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-dark-tide" label="Dark mode — Tide (TR theme, Glow palette): starting point" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}>
+                <DarkPreview variant="tide"/>
+              </PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="main-dark-graphite" label="Dark mode — Graphite (TR theme, Glow palette): starting point" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}>
+                <DarkPreview variant="graphite"/>
+              </PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="parts" title="Building blocks" subtitle="The same components on their own, for implementation reference.">
+            <DCArtboard id="onboarding" label="Onboarding (welcome → intro pager + morph → setup → permissions)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><OnboardingAltApp onEnter={() => {}} Paywall={PaywallV2}/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="today" label="Today v3 (tap the header to step through moments — demo only)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><window.TODAY_V3.App/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="np-single" label="Now playing v2 — single block" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}><NowPlayingV2App mode="single"/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="np-intervals" label="Now playing v2 — intervals (ring shrinks into the header)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H} indicatorLight={true}><NowPlayingV2App mode="intervals"/></PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

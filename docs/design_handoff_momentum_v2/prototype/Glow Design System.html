@@ -1,0 +1,536 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>Glow — Design System</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    /* ── Ink + paper ─────────────────────────────────── */
+    --ink:        #1c1c1e;   /* primary text · dark controls */
+    --ink-soft:   #6e6e73;   /* secondary text */
+    --ink-faint:  rgba(28,28,30,0.12);
+    --paper:      #f0eee9;   /* app canvas — warm cream */
+    --paper-cool: #F4F4F7;   /* sheets · cool surface */
+    --paper-2:    #E7E7EC;
+    --surface:    #ffffff;   /* cards */
+    --hairline:   rgba(28,28,30,0.08);
+
+    /* ── Signature accent gradient ───────────────────── */
+    --accent: linear-gradient(135deg,#FF9D8E 0%,#ED7A9C 50%,#C580DD 100%);
+
+    /* ── Radii ───────────────────────────────────────── */
+    --r-hero: 26px;   --r-card: 18px;  --r-sheet: 30px;
+    --r-pill: 14px;   --r-tile: 14px;  --r-chip: 8px;
+
+    /* ── Elevation ───────────────────────────────────── */
+    --shadow-card: 0 1px 2px rgba(60,40,30,0.04), 0 4px 14px rgba(60,40,30,0.04);
+    --shadow-hero: 0 1px 2px rgba(60,40,30,0.04), 0 14px 36px rgba(60,40,30,0.10);
+    --shadow-pop:  0 8px 24px rgba(29,28,30,0.10), 0 1px 2px rgba(29,28,30,0.04);
+
+    --font: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+    --mono: 'Space Grotesk', ui-monospace, monospace;
+  }
+
+  *{ box-sizing: border-box; }
+  html,body{ margin:0; padding:0; background:var(--paper); }
+  body{
+    font-family:var(--font); color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+  }
+
+  .wrap{ max-width:1080px; margin:0 auto; padding:0 40px; }
+
+  /* ── eyebrow / kicker ─────────────────────────────── */
+  .eyebrow{
+    font-size:10px; font-weight:800; letter-spacing:1.6px;
+    text-transform:uppercase; color:var(--ink-soft);
+  }
+
+  /* ── Cover ────────────────────────────────────────── */
+  .cover{ padding:96px 0 56px; }
+  .cover .mark{
+    display:inline-flex; align-items:center; gap:12px; margin-bottom:34px;
+  }
+  .cover .logo{
+    width:44px; height:44px; border-radius:13px; background:var(--accent);
+    box-shadow:var(--shadow-hero);
+  }
+  .cover .mark span{ font-size:15px; font-weight:800; letter-spacing:-0.2px; }
+  .cover h1{
+    font-size:84px; font-weight:800; letter-spacing:-3.5px; line-height:0.92;
+    margin:0 0 22px;
+  }
+  .cover h1 em{
+    font-style:normal;
+    background:var(--accent);
+    -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent;
+  }
+  .cover p{
+    font-size:19px; line-height:1.5; color:var(--ink-soft); max-width:560px;
+    font-weight:500; margin:0;
+  }
+  .cover .meta{
+    display:flex; gap:40px; margin-top:42px; padding-top:26px;
+    border-top:1px solid var(--hairline);
+  }
+  .cover .meta div{ display:flex; flex-direction:column; gap:6px; }
+  .cover .meta dt{ font-size:10px; font-weight:800; letter-spacing:1.4px; text-transform:uppercase; color:var(--ink-soft); }
+  .cover .meta dd{ margin:0; font-size:14px; font-weight:700; }
+
+  /* ── Section scaffolding ──────────────────────────── */
+  section{ padding:54px 0; border-top:1px solid var(--hairline); }
+  .sec-head{ display:flex; align-items:baseline; gap:18px; margin-bottom:36px; }
+  .sec-num{
+    font-family:var(--mono); font-size:13px; font-weight:600; color:var(--ink-soft);
+    letter-spacing:0.5px;
+  }
+  .sec-head h2{ font-size:34px; font-weight:800; letter-spacing:-1.2px; margin:0; }
+  .sec-head p{ margin:0 0 0 auto; font-size:13px; color:var(--ink-soft); max-width:340px; line-height:1.5; text-align:right; }
+
+  .grid{ display:grid; gap:16px; }
+  .label{ font-size:11px; font-weight:800; letter-spacing:1.2px; text-transform:uppercase; color:var(--ink); margin-bottom:14px; }
+  .sub{ font-size:12px; color:var(--ink-soft); line-height:1.5; }
+
+  /* ── Color swatches ───────────────────────────────── */
+  .ink-row{ display:grid; grid-template-columns:repeat(4,1fr); gap:14px; }
+  .ink-card{
+    background:var(--surface); border-radius:var(--r-card); overflow:hidden;
+    box-shadow:var(--shadow-card);
+  }
+  .ink-card .chip{ height:84px; }
+  .ink-card .body{ padding:13px 14px 15px; }
+  .ink-card .name{ font-size:13px; font-weight:700; letter-spacing:-0.2px; }
+  .ink-card .hex{ font-family:var(--mono); font-size:11px; color:var(--ink-soft); margin-top:3px; }
+  .ink-card .role{ font-size:10.5px; color:var(--ink-soft); margin-top:7px; line-height:1.4; }
+
+  /* ── Accent feature ───────────────────────────────── */
+  .accent-feature{
+    border-radius:var(--r-hero); padding:34px; background:var(--accent);
+    color:#3a1230; box-shadow:var(--shadow-hero); margin-bottom:16px;
+  }
+  .accent-feature .big{ font-size:40px; font-weight:800; letter-spacing:-1.4px; line-height:1; }
+  .accent-feature .stops{ display:flex; gap:10px; margin-top:24px; }
+  .accent-feature .stops div{ display:flex; align-items:center; gap:7px; font-family:var(--mono); font-size:11px; font-weight:600; }
+  .accent-feature .stops i{ width:16px; height:16px; border-radius:5px; display:inline-block; box-shadow:inset 0 0 0 1px rgba(0,0,0,0.08); }
+
+  /* ── Gradient grid ────────────────────────────────── */
+  .grad-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:14px; }
+  .grad-card{
+    background:var(--surface); border-radius:var(--r-card); padding:14px;
+    box-shadow:var(--shadow-card); display:flex; gap:13px; align-items:center;
+  }
+  .grad-card .tile{
+    width:54px; height:54px; border-radius:15px; flex-shrink:0;
+    display:flex; align-items:center; justify-content:center;
+    box-shadow:inset 0 0 0 .5px rgba(255,255,255,0.55);
+  }
+  .grad-card .meta{ min-width:0; flex:1; }
+  .grad-card .gname{ font-size:14px; font-weight:700; letter-spacing:-0.2px; }
+  .grad-card .guse{ font-size:10px; font-weight:800; letter-spacing:0.6px; text-transform:uppercase; color:var(--ink-soft); margin-top:2px; }
+  .grad-card .ghex{ font-family:var(--mono); font-size:9.5px; color:var(--ink-soft); margin-top:6px; letter-spacing:-0.3px; }
+
+  .grad-lib{ display:grid; grid-template-columns:repeat(5,1fr); gap:12px; }
+  .lib-card{ border-radius:var(--r-card); overflow:hidden; box-shadow:var(--shadow-card); background:var(--surface); }
+  .lib-card .swatch{ height:62px; }
+  .lib-card .lbody{ padding:9px 11px 11px; }
+  .lib-card .lname{ font-size:12px; font-weight:700; }
+  .lib-card .luse{ font-size:9px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase; color:var(--ink-soft); margin-top:2px; }
+
+  /* ── Typography ───────────────────────────────────── */
+  .type-row{
+    display:grid; grid-template-columns:170px 1fr; gap:24px; padding:20px 0;
+    border-bottom:1px solid var(--hairline); align-items:baseline;
+  }
+  .type-row:last-child{ border-bottom:0; }
+  .type-meta .tname{ font-size:13px; font-weight:700; }
+  .type-meta .tspec{ font-family:var(--mono); font-size:11px; color:var(--ink-soft); margin-top:4px; line-height:1.6; }
+  .spec-display{ font-size:48px; font-weight:800; letter-spacing:-1.8px; line-height:1; }
+  .spec-hero{ font-size:30px; font-weight:800; letter-spacing:-0.9px; line-height:1.05; }
+  .spec-num{ font-size:42px; font-weight:800; letter-spacing:-1.8px; font-variant-numeric:tabular-nums; }
+  .spec-title{ font-size:16px; font-weight:700; letter-spacing:-0.2px; }
+  .spec-body{ font-size:14px; font-weight:500; line-height:1.5; color:var(--ink-soft); }
+  .spec-eyebrow{ font-size:11px; font-weight:800; letter-spacing:1.6px; text-transform:uppercase; }
+  .spec-chip{ font-size:10px; font-weight:800; letter-spacing:0.6px; text-transform:uppercase; }
+  .grad-text{ background:var(--accent); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+
+  /* ── Spacing / radius / shadow ────────────────────── */
+  .token-grid{ display:grid; grid-template-columns:repeat(3,1fr); gap:16px; }
+  .token-card{ background:var(--surface); border-radius:var(--r-card); padding:20px; box-shadow:var(--shadow-card); }
+  .radius-demo{ display:flex; gap:14px; align-items:flex-end; flex-wrap:wrap; }
+  .radius-demo figure{ margin:0; text-align:center; }
+  .radius-demo .box{ background:var(--paper-2); border:1px solid var(--hairline); width:62px; height:62px; }
+  .radius-demo figcaption{ font-family:var(--mono); font-size:10px; color:var(--ink-soft); margin-top:8px; }
+  .shadow-demo{ display:flex; gap:22px; }
+  .shadow-demo figure{ margin:0; text-align:center; flex:1; }
+  .shadow-demo .box{ background:var(--surface); height:72px; border-radius:14px; }
+  .shadow-demo figcaption{ font-size:10px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase; color:var(--ink-soft); margin-top:14px; }
+
+  /* ── Iconography ──────────────────────────────────── */
+  .glyph-grid{ display:grid; grid-template-columns:repeat(7,1fr); gap:12px; }
+  .glyph-cell{ text-align:center; }
+  .glyph-cell .tile{ width:100%; aspect-ratio:1; border-radius:16px; display:flex; align-items:center; justify-content:center; box-shadow:inset 0 0 0 .5px rgba(255,255,255,0.55); }
+  .glyph-cell .gn{ font-size:11px; font-weight:700; margin-top:9px; }
+  .glyph-cell .gk{ font-family:var(--mono); font-size:9.5px; color:var(--ink-soft); margin-top:2px; }
+  .chip-row{ display:flex; flex-wrap:wrap; gap:8px; }
+  .reason-chip{
+    display:inline-flex; align-items:center; gap:6px; padding:6px 11px; border-radius:9px;
+    background:var(--surface); box-shadow:var(--shadow-card); color:var(--ink-soft);
+    font-size:10px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase;
+  }
+  .reason-chip svg{ width:12px; height:12px; }
+
+  /* ── Component specimens ──────────────────────────── */
+  .comp-grid{ display:grid; grid-template-columns:repeat(2,1fr); gap:20px; align-items:start; }
+  .stage{ background:var(--paper); border:1px solid var(--hairline); border-radius:20px; padding:22px; }
+  .stage .cap{ font-size:10px; font-weight:800; letter-spacing:1.2px; text-transform:uppercase; color:var(--ink-soft); margin-bottom:16px; }
+
+  /* hero card specimen */
+  .hero{ position:relative; border-radius:var(--r-hero); padding:22px 22px 20px; overflow:hidden; box-shadow:var(--shadow-hero); }
+  .hero .top{ display:flex; align-items:center; gap:8px; margin-bottom:12px; opacity:.85; }
+  .hero .rank{ width:22px; height:22px; border-radius:11px; background:rgba(255,255,255,0.55); display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:800; font-variant-numeric:tabular-nums; }
+  .hero .cat{ font-size:10px; font-weight:800; letter-spacing:1.4px; text-transform:uppercase; }
+  .hero .tp{ margin-left:auto; font-size:10px; font-weight:800; letter-spacing:1.4px; }
+  .hero .htitle{ font-size:24px; font-weight:800; line-height:1.08; letter-spacing:-0.6px; margin-bottom:14px; }
+  .hero .hchips{ display:flex; gap:5px; margin-bottom:14px; }
+  .hero .hchip{ display:inline-flex; align-items:center; gap:5px; padding:4px 8px; border-radius:8px; background:rgba(255,255,255,0.45); font-size:9px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase; }
+  .hero .hfoot{ display:flex; align-items:flex-end; justify-content:space-between; }
+  .hero .slabel{ font-size:10px; font-weight:800; letter-spacing:1.4px; text-transform:uppercase; opacity:.7; margin-bottom:4px; }
+  .hero .snum{ font-size:34px; font-weight:800; letter-spacing:-1.2px; line-height:1; font-variant-numeric:tabular-nums; }
+  .hero .play{ width:58px; height:58px; border-radius:29px; background:var(--ink); color:#fff; border:none; display:flex; align-items:center; justify-content:center; box-shadow:0 6px 18px rgba(60,40,30,0.32); }
+
+  /* list row specimen */
+  .lrow{ display:flex; align-items:center; gap:14px; background:var(--surface); border-radius:var(--r-card); padding:12px 14px; box-shadow:var(--shadow-card); }
+  .lrow .gt{ width:48px; height:48px; border-radius:14px; flex-shrink:0; display:flex; align-items:center; justify-content:center; }
+  .lrow .lt{ flex:1; min-width:0; }
+  .lrow .lname{ font-size:15px; font-weight:700; letter-spacing:-0.2px; }
+  .lrow .lmeta{ display:flex; align-items:center; gap:8px; margin-top:4px; }
+  .lrow .lmeta span{ font-size:10px; font-weight:800; letter-spacing:0.6px; text-transform:uppercase; color:var(--ink-soft); }
+  .lrow .dots{ display:flex; gap:3px; margin-left:2px; }
+  .lrow .dots i{ width:5px; height:5px; border-radius:3px; }
+  .lrow .lplay{ width:38px; height:38px; border-radius:19px; background:var(--ink); color:#fff; border:none; display:flex; align-items:center; justify-content:center; flex-shrink:0; }
+
+  /* controls */
+  .pill{ border:none; border-radius:var(--r-pill); padding:7px 12px; font-family:var(--font); font-size:11px; font-weight:800; letter-spacing:0.4px; text-transform:uppercase; display:inline-flex; align-items:center; gap:5px; }
+  .pill.on{ background:var(--ink); color:#fff; }
+  .pill.off{ background:#fff; color:var(--ink); box-shadow:var(--shadow-card); }
+  .seg{ display:inline-flex; background:#fff; border-radius:var(--r-pill); padding:4px; gap:2px; box-shadow:var(--shadow-card); }
+  .seg button{ border:none; background:transparent; border-radius:10px; padding:8px 14px; font-family:var(--font); font-size:12px; font-weight:800; letter-spacing:0.4px; text-transform:uppercase; color:var(--ink-soft); }
+  .seg button.sel{ background:var(--ink); color:#fff; }
+  .btn-ink{ border:none; border-radius:18px; padding:15px 22px; background:var(--ink); color:#fff; font-family:var(--font); font-size:14px; font-weight:800; letter-spacing:0.5px; text-transform:uppercase; display:inline-flex; align-items:center; gap:10px; }
+  .btn-grad{ border:none; border-radius:50%; width:50px; height:50px; background:var(--accent); color:#fff; display:flex; align-items:center; justify-content:center; box-shadow:0 4px 14px rgba(237,122,156,0.45); }
+  .handle{ width:40px; height:4px; border-radius:2px; background:rgba(29,24,20,0.18); margin:0 auto; }
+
+  .stack{ display:flex; flex-direction:column; gap:14px; }
+  .frosted{ background:rgba(255,255,255,0.65); backdrop-filter:blur(28px) saturate(180%); -webkit-backdrop-filter:blur(28px) saturate(180%); border:.5px solid rgba(29,28,30,0.06); border-radius:25px; padding:8px 10px; display:flex; align-items:center; gap:6px; box-shadow:var(--shadow-pop); }
+
+  footer{ padding:48px 0 90px; border-top:1px solid var(--hairline); }
+  footer .eyebrow{ margin-bottom:10px; }
+  footer p{ font-size:13px; color:var(--ink-soft); line-height:1.6; max-width:560px; margin:0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- ── COVER ─────────────────────────────────────── -->
+  <header class="cover">
+    <div class="mark"><div class="logo"></div><span>Momentum</span></div>
+    <h1>The <em>Glow</em><br>design system</h1>
+    <p>The visual language behind Momentum's goal recommender — warm cream paper, bold typographic hierarchy, and multi-stop pastel gradients that carry every category's mood.</p>
+    <dl class="meta">
+      <div><dt>Direction</dt><dd>Glow · Bloom × Pulse</dd></div>
+      <div><dt>Typeface</dt><dd>Inter Tight</dd></div>
+      <div><dt>Surface</dt><dd>iOS · 390 × 844</dd></div>
+      <div><dt>Version</dt><dd>1.0 — Jun 2026</dd></div>
+    </dl>
+  </header>
+
+  <!-- ── 01 COLOR ──────────────────────────────────── -->
+  <section id="color">
+    <div class="sec-head">
+      <span class="sec-num">01</span>
+      <h2>Color &amp; paper</h2>
+      <p>A warm, near-neutral foundation lets the saturated category gradients do all the talking.</p>
+    </div>
+
+    <div class="label">Ink &amp; surfaces</div>
+    <div class="ink-row" style="margin-bottom:40px">
+      <div class="ink-card"><div class="chip" style="background:#1c1c1e"></div><div class="body"><div class="name">Ink</div><div class="hex">#1C1C1E</div><div class="role">Primary text · dark pill &amp; button fills</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:#6e6e73"></div><div class="body"><div class="name">Ink soft</div><div class="hex">#6E6E73</div><div class="role">Secondary text · captions · meta</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:#f0eee9"></div><div class="body"><div class="name">Paper</div><div class="hex">#F0EEE9</div><div class="role">App canvas — warm cream</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:#F4F4F7;box-shadow:inset 0 0 0 1px var(--hairline)"></div><div class="body"><div class="name">Paper cool</div><div class="hex">#F4F4F7</div><div class="role">Bottom sheets · cool surface</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:#ffffff;box-shadow:inset 0 0 0 1px var(--hairline)"></div><div class="body"><div class="name">Surface</div><div class="hex">#FFFFFF</div><div class="role">Cards · list rows · tiles</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:#E7E7EC"></div><div class="body"><div class="name">Paper 2</div><div class="hex">#E7E7EC</div><div class="role">Inset wells · track fills</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:repeating-linear-gradient(45deg,#1c1c1e 0 6px,#2a2a2c 6px 12px);opacity:.12"></div><div class="body"><div class="name">Hairline</div><div class="hex">ink / 8%</div><div class="role">Dividers · 0.5px borders</div></div></div>
+      <div class="ink-card"><div class="chip" style="background:rgba(255,255,255,0.65);backdrop-filter:blur(4px);box-shadow:inset 0 0 0 1px var(--hairline)"></div><div class="body"><div class="name">Frosted</div><div class="hex">white / 65%</div><div class="role">Floating bar · blur 28px</div></div></div>
+    </div>
+
+    <div class="label">Signature accent</div>
+    <div class="accent-feature">
+      <div class="big">Tune the <span style="opacity:.55">list.</span></div>
+      <div class="stops">
+        <div><i style="background:#FF9D8E"></i>#FF9D8E</div>
+        <div><i style="background:#ED7A9C"></i>#ED7A9C</div>
+        <div><i style="background:#C580DD"></i>#C580DD</div>
+      </div>
+    </div>
+    <p class="sub" style="margin-bottom:40px">135° linear gradient. Used as the gradient-text moment on big headers, the dirty-filter button, and Pro CTAs. Never as a full card background except the weekly-stats hero.</p>
+
+    <div class="label">Category gradients — the 7 themes</div>
+    <div class="grad-grid" id="catGrads" style="margin-bottom:40px"></div>
+
+    <div class="label">Library gradients</div>
+    <div class="grad-lib" id="libGrads"></div>
+  </section>
+
+  <!-- ── 02 TYPOGRAPHY ─────────────────────────────── -->
+  <section id="type">
+    <div class="sec-head">
+      <span class="sec-num">02</span>
+      <h2>Typography</h2>
+      <p>One family, worked hard. Inter Tight at heavy weights with tight negative tracking on display sizes.</p>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Display</div><div class="tspec">Inter Tight 800<br>36px · −1.3 track<br>line 1.0 · balance</div></div>
+      <div><div class="spec-display">Afternoon <span class="grad-text">push.</span></div></div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Hero title</div><div class="tspec">Inter Tight 800<br>24px · −0.6 track</div></div>
+      <div><div class="spec-hero">Ship the launch deck</div></div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Numeral</div><div class="tspec">Inter Tight 800<br>tabular-nums<br>34–48px · −1.8 track</div></div>
+      <div><div class="spec-num">1h 05m · 24d</div></div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Row title</div><div class="tspec">Inter Tight 700<br>15px · −0.2 track</div></div>
+      <div><div class="spec-title">Read “The Creative Act”</div></div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Body / coach</div><div class="tspec">Inter Tight 500<br>14px · line 1.5</div></div>
+      <div><div class="spec-body" style="max-width:420px">Quiet hour ahead. Here's where it counts most today — big moves first, while the morning is still yours.</div></div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Eyebrow</div><div class="tspec">Inter Tight 800<br>10–11px · +1.6 track<br>uppercase</div></div>
+      <div><div class="spec-eyebrow">Tuesday · 2:14 pm</div></div>
+    </div>
+    <div class="type-row">
+      <div class="type-meta"><div class="tname">Chip label</div><div class="tspec">Inter Tight 800<br>9–10px · +0.5 track<br>uppercase</div></div>
+      <div><div class="spec-chip">Peak hour · Sunny out · Streak alive</div></div>
+    </div>
+  </section>
+
+  <!-- ── 03 TOKENS ─────────────────────────────────── -->
+  <section id="tokens">
+    <div class="sec-head">
+      <span class="sec-num">03</span>
+      <h2>Radius, elevation &amp; rhythm</h2>
+      <p>Soft, generous corners. Shadows are warm-tinted and barely-there — depth comes from gradients, not contrast.</p>
+    </div>
+    <div class="token-grid">
+      <div class="token-card">
+        <div class="label">Corner radius</div>
+        <div class="radius-demo">
+          <figure><div class="box" style="border-radius:8px"></div><figcaption>chip · 8</figcaption></figure>
+          <figure><div class="box" style="border-radius:14px"></div><figcaption>pill · 14</figcaption></figure>
+          <figure><div class="box" style="border-radius:18px"></div><figcaption>card · 18</figcaption></figure>
+          <figure><div class="box" style="border-radius:26px"></div><figcaption>hero · 26</figcaption></figure>
+          <figure><div class="box" style="border-radius:30px"></div><figcaption>sheet · 30</figcaption></figure>
+        </div>
+      </div>
+      <div class="token-card">
+        <div class="label">Elevation</div>
+        <div class="shadow-demo">
+          <figure><div class="box" style="box-shadow:var(--shadow-card)"></div><figcaption>Card</figcaption></figure>
+          <figure><div class="box" style="box-shadow:var(--shadow-hero)"></div><figcaption>Hero</figcaption></figure>
+          <figure><div class="box" style="box-shadow:var(--shadow-pop)"></div><figcaption>Float</figcaption></figure>
+        </div>
+        <div class="sub" style="margin-top:18px;font-family:var(--mono);font-size:10px">rgba(60,40,30,…) — warm shadow tint</div>
+      </div>
+      <div class="token-card">
+        <div class="label">Spacing</div>
+        <div style="display:flex;flex-direction:column;gap:9px">
+          <div style="display:flex;align-items:center;gap:12px"><div style="height:10px;width:4px;background:var(--ink)"></div><span class="sub" style="font-family:var(--mono)">4 · hairline gaps</span></div>
+          <div style="display:flex;align-items:center;gap:12px"><div style="height:10px;width:8px;background:var(--ink)"></div><span class="sub" style="font-family:var(--mono)">8 · chip / row gap</span></div>
+          <div style="display:flex;align-items:center;gap:12px"><div style="height:10px;width:14px;background:var(--ink)"></div><span class="sub" style="font-family:var(--mono)">14 · card gap</span></div>
+          <div style="display:flex;align-items:center;gap:12px"><div style="height:10px;width:18px;background:var(--ink)"></div><span class="sub" style="font-family:var(--mono)">18 · screen gutter</span></div>
+          <div style="display:flex;align-items:center;gap:12px"><div style="height:10px;width:22px;background:var(--ink)"></div><span class="sub" style="font-family:var(--mono)">22 · sheet padding</span></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── 04 ICONOGRAPHY ────────────────────────────── -->
+  <section id="icons">
+    <div class="sec-head">
+      <span class="sec-num">04</span>
+      <h2>Iconography</h2>
+      <p>Custom inline SVG only — 2px strokes, round caps &amp; joins. No icon font, no emoji except 🔥 streaks &amp; weather glyphs.</p>
+    </div>
+    <div class="label">Category glyphs — on their gradient tiles</div>
+    <div class="glyph-grid" id="glyphGrid" style="margin-bottom:40px"></div>
+
+    <div class="label">Reason chips — the “why this is top 3” signals</div>
+    <div class="chip-row" id="reasonChips"></div>
+  </section>
+
+  <!-- ── 05 COMPONENTS ─────────────────────────────── -->
+  <section id="components">
+    <div class="sec-head">
+      <span class="sec-num">05</span>
+      <h2>Components</h2>
+      <p>Built from the tokens above. Dark ink controls sit on gradient and white surfaces alike.</p>
+    </div>
+
+    <div class="comp-grid" style="margin-bottom:20px">
+      <div class="stage">
+        <div class="cap">Hero card — ranked top pick</div>
+        <div class="hero" style="background:linear-gradient(135deg,#FFC79A 0%,#FF9D8E 55%,#ED7A9C 100%);color:#4a1f23">
+          <div class="top"><div class="rank" style="color:#4a1f23">1</div><span class="cat">Deep work</span><span class="tp">TOP PICK</span></div>
+          <div class="htitle">Ship the launch deck</div>
+          <div class="hchips">
+            <span class="hchip">⚡ Peak hour</span>
+            <span class="hchip">🗓 Open block</span>
+          </div>
+          <div class="hfoot">
+            <div><div class="slabel">Session</div><div class="snum">1h 30m</div></div>
+            <button class="play" aria-label="Start"><svg width="18" height="20" viewBox="0 0 18 20" fill="currentColor" style="margin-left:2px"><path d="M2 1 L16 10 L2 19 Z"/></svg></button>
+          </div>
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="cap">List row + segmented control</div>
+        <div class="stack">
+          <div class="lrow">
+            <div class="gt" style="background:linear-gradient(135deg,#CCB6FF 0%,#9D9CF5 55%,#84A6F0 100%)">
+              <svg width="22" height="22" viewBox="0 0 28 28"><path d="M4 8 L14 5 L24 8 L24 22 L14 19 L4 22 Z" stroke="#231a52" stroke-width="2" fill="none" stroke-linejoin="round"/><path d="M14 5 L14 19" stroke="#231a52" stroke-width="2" fill="none"/></svg>
+            </div>
+            <div class="lt">
+              <div class="lname">Spanish — 1 lesson</div>
+              <div class="lmeta"><span>Learning</span><span>·</span><span>15m</span>
+                <div class="dots"><i style="background:rgba(28,28,30,.45)"></i><i style="background:#1c1c1e"></i><i style="background:rgba(28,28,30,.12)"></i><i style="background:rgba(28,28,30,.45)"></i><i style="background:rgba(28,28,30,.45)"></i></div>
+              </div>
+            </div>
+            <button class="lplay"><svg width="12" height="14" viewBox="0 0 12 14" fill="currentColor" style="margin-left:1px"><path d="M1 0.5 L11 7 L1 13.5 Z"/></svg></button>
+          </div>
+          <div class="seg">
+            <button class="sel">Morning</button>
+            <button>Afternoon</button>
+            <button>Evening</button>
+          </div>
+          <div class="chip-row">
+            <button class="pill on">≤30m</button>
+            <button class="pill off">☀ Sunny</button>
+            <button class="pill off">All themes</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="comp-grid">
+      <div class="stage">
+        <div class="cap">Bottom sheet header</div>
+        <div style="background:var(--paper-cool);border-radius:var(--r-sheet);padding:14px 22px 22px">
+          <div class="handle" style="margin-bottom:20px"></div>
+          <div style="display:flex;align-items:baseline;justify-content:space-between">
+            <div style="font-size:26px;font-weight:800;letter-spacing:-0.7px;line-height:1">Tune the <span class="grad-text">list.</span></div>
+            <button style="border:none;background:transparent;color:var(--ink);font-family:var(--font);font-size:11px;font-weight:800;letter-spacing:1px;text-transform:uppercase">Reset</button>
+          </div>
+          <button class="btn-ink" style="width:100%;justify-content:center;margin-top:24px">Show 6 goals
+            <svg width="14" height="14" viewBox="0 0 14 14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 7 L11 7 M7 3 L11 7 L7 11"/></svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="stage">
+        <div class="cap">Controls &amp; floating bar</div>
+        <div class="stack">
+          <div style="display:flex;gap:14px;align-items:center">
+            <button class="btn-grad"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 4 L14 4 M4 8 L12 8 M6 12 L10 12"/></svg></button>
+            <button class="play" style="box-shadow:0 6px 18px rgba(60,40,30,0.32)"><svg width="16" height="16" viewBox="0 0 18 18" fill="currentColor"><rect x="3" y="2" width="4" height="14" rx="1.2"/><rect x="11" y="2" width="4" height="14" rx="1.2"/></svg></button>
+            <span class="sub">Gradient filter btn · ink play / pause</span>
+          </div>
+          <div class="frosted">
+            <button class="pill on" style="box-shadow:none">≤30m</button>
+            <button class="pill" style="background:rgba(255,255,255,0.7);box-shadow:none">☀ Sunny</button>
+            <button class="pill" style="background:rgba(255,255,255,0.7);box-shadow:none">All</button>
+            <button class="btn-grad" style="width:38px;height:38px;margin-left:auto;box-shadow:none"><svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M2 4 L14 4 M4 8 L12 8 M6 12 L10 12"/></svg></button>
+          </div>
+          <div class="sub">Frosted glass · blur 28px · saturate 180% — sits above the tab bar</div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    <div class="eyebrow">About this system</div>
+    <p>Glow is one of four explored directions for Momentum, alongside Bloom (organic blobs), Pulse (deep-ink editorial) and Confetti (bold primary stickers). It's the most developed — the canonical home for the goal recommender. Tokens, gradients and components here are extracted directly from the working prototype.</p>
+  </footer>
+
+</div>
+
+<script src="palettes-data.js"></script>
+<script>
+  // ── Category glyph SVGs (from glow.jsx) ───────────────────────────
+  const GLYPHS = {
+    focus:    '<circle cx="14" cy="14" r="10"/><circle cx="14" cy="14" r="5"/><circle cx="14" cy="14" r="1.5" fill="INK"/>',
+    learn:    '<path d="M4 8 L14 5 L24 8 L24 22 L14 19 L4 22 Z" stroke-linejoin="round"/><path d="M14 5 L14 19"/>',
+    move:     '<path d="M5 22 L11 12 L16 18 L23 7" stroke-linejoin="round"/><circle cx="23" cy="7" r="2" fill="INK"/>',
+    create:   '<path d="M6 22 L18 10 M14 6 L22 14 M18 10 L14 6 L18 2 L22 6 Z" stroke-linejoin="round"/>',
+    meditate: '<circle cx="14" cy="14" r="10"/><path d="M14 4 Q24 14 14 24 Q4 14 14 4"/>',
+    chores:   '<path d="M6 9 L22 9 L20 23 L8 23 Z" stroke-linejoin="round"/><path d="M10 9 L10 6 Q14 4 18 6 L18 9" stroke-linejoin="round"/>',
+    side:     '<rect x="5" y="6" width="18" height="14" rx="2"/><path d="M5 10 L23 10 M10 14 L18 14"/>',
+  };
+  const glyphSvg = (cat, ink) =>
+    `<svg width="26" height="26" viewBox="0 0 28 28" fill="none" stroke="${ink}" stroke-width="2" stroke-linecap="round">${GLYPHS[cat].replace(/INK/g, ink)}</svg>`;
+
+  const { LIGHT, grad } = window.GLOW_GRADIENTS;
+  const byGroup = (g) => LIGHT.filter((x) => x.group === g);
+
+  // Category gradient cards
+  document.getElementById('catGrads').innerHTML = byGroup('category').map((c) => `
+    <div class="grad-card">
+      <div class="tile" style="background:${grad(c.stops)}">${glyphSvg(c.key, c.ink)}</div>
+      <div class="meta">
+        <div class="gname">${c.name}</div>
+        <div class="guse">${c.use}</div>
+        <div class="ghex">${c.stops.join('  ')}</div>
+      </div>
+    </div>`).join('');
+
+  // Library gradient swatches
+  document.getElementById('libGrads').innerHTML = byGroup('library').map((c) => `
+    <div class="lib-card">
+      <div class="swatch" style="background:${grad(c.stops)}"></div>
+      <div class="lbody"><div class="lname">${c.name}</div><div class="luse">${c.use}</div></div>
+    </div>`).join('');
+
+  // Glyph grid
+  const CATNAMES = { focus:'Deep work', learn:'Learning', move:'Movement', create:'Creative', meditate:'Mindfulness', chores:'Chores', side:'Side project' };
+  document.getElementById('glyphGrid').innerHTML = byGroup('category').map((c) => `
+    <div class="glyph-cell">
+      <div class="tile" style="background:${grad(c.stops)}">${glyphSvg(c.key, c.ink)}</div>
+      <div class="gn">${CATNAMES[c.key]}</div>
+      <div class="gk">${c.key}</div>
+    </div>`).join('');
+
+  // Reason chips
+  const REASONS = {
+    peak:    { label:'Peak hour',     icon:'<svg viewBox="0 0 16 16"><path d="M9 1 L3 9 L7 9 L5 15 L13 7 L9 7 L11 1 Z" fill="currentColor"/></svg>' },
+    sunny:   { label:'Sunny out',     icon:'<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="3" fill="currentColor"/><g stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M8 1 V3 M8 13 V15 M1 8 H3 M13 8 H15 M3.1 3.1 L4.5 4.5 M11.5 11.5 L12.9 12.9 M3.1 12.9 L4.5 11.5 M11.5 4.5 L12.9 3.1"/></g></svg>' },
+    streak:  { label:'Streak alive',  icon:'<svg viewBox="0 0 16 16"><path d="M8 1 C 9 4 13 5 12 9 a4 4 0 0 1 -8 0 C 4 6 6 5 7 3 C 7 5 8 5.5 8 7 C 9 6 9 4 8 1 Z" fill="currentColor"/></svg>' },
+    open:    { label:'Open block',    icon:'<svg viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M2 7 H14 M5 1 V5 M11 1 V5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' },
+    energy:  { label:'Energy bump',   icon:'<svg viewBox="0 0 16 16"><path d="M8 1 L9.5 6.5 L15 8 L9.5 9.5 L8 15 L6.5 9.5 L1 8 L6.5 6.5 Z" fill="currentColor"/></svg>' },
+    pattern: { label:'Your pattern',  icon:'<svg viewBox="0 0 16 16"><path d="M2 14 L2 9 M7 14 L7 3 M12 14 L12 7" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>' },
+    quick:   { label:'Quick win',     icon:'<svg viewBox="0 0 16 16"><circle cx="8" cy="9" r="6" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M8 6 V9 L10 10.5 M6 1 H10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>' },
+    evening: { label:'Wind-down',     icon:'<svg viewBox="0 0 16 16"><path d="M11 2 a6 6 0 1 0 3 11 A5 5 0 0 1 11 2 Z" fill="currentColor"/></svg>' },
+  };
+  document.getElementById('reasonChips').innerHTML = Object.values(REASONS).map((r) => `
+    <span class="reason-chip">${r.icon.replace('<svg ', '<svg width="12" height="12" ')}${r.label}</span>`).join('');
+</script>
+</body>
+</html>

@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Momentum — Focus Scenarios</title>
+<link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+html,body{margin:0;padding:0;background:#f0eee9;font-family:'Inter Tight',-apple-system,system-ui,sans-serif;color:#1c1c1e}
+a{color:#1c1c1e}a:hover{color:#000}
+.wrap{max-width:720px;margin:0 auto;padding:56px 28px 80px}
+h1{font-size:28px;font-weight:700;letter-spacing:-0.02em;margin:0 0 6px}
+.sub{font-size:15px;color:#6b6862;margin:0 0 36px;max-width:56ch;text-wrap:pretty}
+.list{display:flex;flex-direction:column;gap:14px}
+.card{background:#fff;border:1px solid #e4e1da;border-radius:16px;padding:18px 20px}
+.card h2{font-size:16px;font-weight:600;margin:0 0 8px;display:flex;align-items:center;gap:9px}
+.num{width:22px;height:22px;border-radius:7px;background:#1c1c1e;color:#fff;font-size:12px;font-weight:600;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}
+.rules{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 10px}
+.chip{font-size:12px;font-weight:500;padding:4px 10px;border-radius:999px;background:#f0eee9;color:#3d3a34;display:inline-flex;align-items:center;gap:5px}
+.chip b{font-weight:600;color:#1c1c1e}
+.why{font-size:13.5px;color:#6b6862;margin:0;text-wrap:pretty}
+.why strong{color:#3d3a34;font-weight:600}
+</style>
+</head>
+<body>
+<div class="wrap">
+<h1>Focus scenarios</h1>
+<p class="sub">Real goals to design the queue and rule cards around. Each one stresses a different part of the system — frequency windows, either/or slots, conditions, and paired routines.</p>
+<div class="list">
+<div class="card"><h2><span class="num">1</span>Dermadry sweating treatment</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> 5× / week</span><span class="chip"><b>Location</b> at home</span></div>
+<p class="why"><strong>Stresses:</strong> weekly quota + location gating. Should only surface when home, and get more urgent late in the week if sessions are behind. Missed days shouldn't stack — the quota is the truth.</p></div>
+<div class="card"><h2><span class="num">2</span>Meditate</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> daily</span><span class="chip"><b>Time</b> morning <i>or</i> evening</span></div>
+<p class="why"><strong>Stresses:</strong> either/or time slots. Skipping the morning window shouldn't mark it missed — it should quietly re-queue for the evening. Only counts as missed at end of day.</p></div>
+<div class="card"><h2><span class="num">3</span>Nurosym session</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> 3–5× / week</span></div>
+<p class="why"><strong>Stresses:</strong> flexible range quotas. 3 is the floor, 5 is the stretch — the queue should push toward 3 with urgency, and offer 4–5 as gentle opportunities, not obligations.</p></div>
+<div class="card"><h2><span class="num">4</span>Daily 10-minute clean</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> daily, 10 min</span><span class="chip"><b>Plus</b> bigger clean on weekend</span></div>
+<p class="why"><strong>Stresses:</strong> paired goals — a small daily habit linked to a larger weekly one. Does the weekend clean absorb a missed daily? Are they one goal with two rules, or two linked goals?</p></div>
+<div class="card"><h2><span class="num">5</span>Walk when the weather is good</h2>
+<div class="rules"><span class="chip"><b>Condition</b> good weather</span><span class="chip"><b>Frequency</b> opportunistic</span></div>
+<p class="why"><strong>Stresses:</strong> condition-triggered, no quota. Never "missed" — it appears when the trigger fires and vanishes without guilt when it doesn't. Tests how conditional goals rank in the queue.</p></div>
+<div class="card"><h2><span class="num">6</span>Stretching routine</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> daily</span><span class="chip"><b>Sequence</b> 6 stretches</span><span class="chip"><b>Interval</b> 30s each</span></div>
+<p class="why"><strong>Stresses:</strong> multi-step goals with timed intervals. One goal expands into an ordered list of sub-actions (hamstring, hip flexor, shoulder…), each with its own countdown. The queue tracks completion of the whole routine, but the goal itself needs an in-session timer that advances through each stretch.</p></div>
+<div class="card"><h2><span class="num">7</span>Drink water through the day</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> 8× / day</span><span class="chip"><b>Spacing</b> every ~2h</span></div>
+<p class="why"><strong>Stresses:</strong> repeated intra-day counter with spacing. Not one prompt but many, spread out — the queue shouldn't nag all eight at once. Tests a progress ring (3 of 8) rather than a done/not-done state.</p></div>
+<div class="card"><h2><span class="num">8</span>Physio exercises after a workout</h2>
+<div class="rules"><span class="chip"><b>Trigger</b> after "Gym"</span><span class="chip"><b>Sequence</b> 3 exercises × reps</span></div>
+<p class="why"><strong>Stresses:</strong> goal chained to another goal, plus rep counting. Only appears once the linked goal is done, then runs its own set/rep sequence. Tests before/after dependencies feeding into an interval routine.</p></div>
+<div class="card"><h2><span class="num">9</span>Take medication</h2>
+<div class="rules"><span class="chip"><b>Time</b> fixed, 9:00pm</span><span class="chip"><b>Frequency</b> daily, non-negotiable</span></div>
+<p class="why"><strong>Stresses:</strong> hard-time, high-stakes goals. Unlike flexible habits, a miss here matters and should escalate loudly. Tests the top end of the priority scale and how the queue treats a fixed deadline vs. a floating window.</p></div>
+<div class="card"><h2><span class="num">10</span>Read before bed</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> most nights</span><span class="chip"><b>Duration</b> 15+ min</span><span class="chip"><b>Time</b> evening only</span></div>
+<p class="why"><strong>Stresses:</strong> soft-target goals with a duration, not a checkbox. "Most nights" means missing one is fine; a streak matters more than perfection. Tests forgiving quotas and time-boxed sessions that log elapsed minutes.</p></div>
+<div class="card"><h2><span class="num">11</span>Meditate on work-from-home days</h2>
+<div class="rules"><span class="chip"><b>Frequency</b> daily, 10 min (or 2)</span><span class="chip"><b>Trigger</b> a meeting ends + 15 min free</span><span class="chip"><b>Nudges</b> max 2, then 21:00 fallback</span></div>
+<p class="why"><strong>Stresses:</strong> calendar-triggered moments when location is useless. At home all day, "home" is always true, so the nudge rides the edges of meetings instead. The real problem isn't remembering, it's picking something else when the nudge lands: Later re-queues to the next gap, and the weekly review shows where meditation actually happens and suggests moving the moment. <a href="Meditation Moments.html">See it played out →</a></p></div>
+</div>
+</div>
+</body>
+</html>

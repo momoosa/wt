@@ -1,0 +1,345 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — Wind-down: screen-free before bed</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+  <script src="goals-data.js"></script>
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="glow-kit.jsx"></script>
+
+    <script type="text/babel" data-presets="react">
+    // Wind-down: screen-free before bed.
+    // Bedtime comes from HealthKit sleep history (typical bedtime, last 14 nights),
+    // the Sleep Focus turning on (Focus filter), or a time set once by the user.
+    // A DeviceActivity schedule opens the wind-down window (default 60 min before
+    // bed); optional ManagedSettings shields rest the chosen apps until morning.
+    // The shield offers something to do instead; "5 more minutes" works once a
+    // night. Screen-free goals rise to the top of Today and run face-down.
+    const { THEME, ACCENT, INK, INK_SOFT, INK_DIM, PAPER, PAPER_2, FONT, Glyph, StatusBar } = window.GLOW_KIT;
+    const STROKE = 'rgba(28,28,30,0.08)';
+    const th = (c) => THEME[c] || THEME.focus;
+    const NIGHT = 'linear-gradient(175deg,#2a3a55 0%,#1b2740 50%,#0d1422 100%)';
+    const BED = 23 * 60, WINDOW = 60;
+    const hm = (m) => `${String(Math.floor(m / 60) % 24).padStart(2, '0')}:${String(m % 60).padStart(2, '0')}`;
+
+    const APPS = {
+      insta: { name: 'Instagram', letter: 'I', bg: 'linear-gradient(160deg,#ff9a7a,#d9467e 60%,#8a3ad6)' },
+      youtube: { name: 'YouTube', letter: 'Y', bg: 'linear-gradient(160deg,#ff7a7a,#e03a3a)' },
+      reddit: { name: 'Reddit', letter: 'R', bg: 'linear-gradient(160deg,#ffa36b,#ff5a1f)' },
+      maps: { name: 'Maps', letter: 'M', bg: 'linear-gradient(160deg,#8fd6a0,#3aa86b)' },
+    };
+    const FREE = [
+      { id: 'read', name: 'Read one chapter', cat: 'side', mins: 15, note: 'Paper book, phone face down' },
+      { id: 'stretch', name: 'Stretch', cat: 'move', mins: 10, note: 'Six slow stretches' },
+      { id: 'meditate', name: 'Meditate', cat: 'meditate', mins: 10, note: 'Eyes closed, audio only' },
+      { id: 'journal', name: 'Journal', cat: 'create', mins: 5, note: 'Three lines about today' },
+    ];
+
+    const Kicker = ({ children, color = INK_SOFT }) => <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1.4, color, textTransform: 'uppercase' }}>{children}</div>;
+    const MoonGlyph = ({ size = 16, color = 'currentColor' }) => <svg width={size} height={size} viewBox="0 0 16 16" aria-hidden="true"><path d="M11.5 10.5 A5.5 5.5 0 0 1 5.5 4.5 A5.5 5.5 0 1 0 11.5 10.5 Z" fill={color}/></svg>;
+    const NoScreen = ({ size = 12, color = 'currentColor' }) => <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke={color} strokeWidth="1.8" strokeLinecap="round" aria-hidden="true"><rect x="4" y="1.5" width="8" height="13" rx="2"/><path d="M2 2 L14 14"/></svg>;
+    const Toggle = ({ on, onClick, label }) => (
+      <button type="button" role="switch" aria-checked={on} aria-label={label} onClick={onClick} style={{ width: 46, height: 28, borderRadius: 99, border: 'none', cursor: 'pointer', padding: 3, flexShrink: 0, background: on ? INK : 'rgba(28,28,30,0.18)', display: 'flex' }}>
+        <span style={{ width: 22, height: 22, borderRadius: 99, background: '#fff', transform: on ? 'translateX(18px)' : 'none', transition: 'transform .2s' }}/>
+      </button>
+    );
+    const AppIcon = ({ id, size = 58, rested }) => (
+      <div style={{ position: 'relative', width: size, height: size }}>
+        <div style={{ width: size, height: size, borderRadius: size * 0.24, background: APPS[id].bg, color: '#fff', fontSize: size * 0.46, fontWeight: 800, display: 'flex', alignItems: 'center', justifyContent: 'center', filter: rested ? 'grayscale(0.9) brightness(0.7)' : 'none', transition: 'filter .4s' }}>{APPS[id].letter}</div>
+        {rested && <span style={{ position: 'absolute', right: -4, bottom: -4, width: size * 0.48, height: size * 0.48, borderRadius: 99, background: '#24304a', display: 'flex', alignItems: 'center', justifyContent: 'center', boxShadow: '0 0 0 2px #0d1422' }}><MoonGlyph size={size * 0.26} color="#cfd8ef"/></span>}
+      </div>
+    );
+    function PhoneBezel({ children }) {
+      return (
+        <div style={{ width: 404, height: 858, padding: 7, boxSizing: 'border-box', borderRadius: 56, background: '#1a1a1a', position: 'relative', boxShadow: '0 1px 1px rgba(255,255,255,0.4) inset, 0 -1px 1px rgba(0,0,0,0.4) inset, 0 24px 64px rgba(30,20,15,0.18)' }}>
+          <div style={{ width: '100%', height: '100%', borderRadius: 48, overflow: 'hidden', position: 'relative', background: '#000' }}>
+            {children}
+            <div style={{ position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)', width: 122, height: 36, borderRadius: 22, background: '#000', zIndex: 200, pointerEvents: 'none' }}/>
+            <div style={{ position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)', width: 134, height: 5, borderRadius: 100, zIndex: 200, pointerEvents: 'none', background: 'rgba(255,255,255,0.6)' }}/>
+          </div>
+        </div>
+      );
+    }
+    const Screen = ({ children, bg = PAPER, color = INK }) => <div style={{ position: 'absolute', inset: 0, background: bg, fontFamily: FONT, color, display: 'flex', flexDirection: 'column' }}>{children}</div>;
+
+    // ─── Shield: the rested app offers something to do instead ───────────
+    function WindShield({ app = 'insta', now = 22 * 60 + 20, canSnooze = true, onStart, onSnooze }) {
+      const toBed = BED - now, pick = FREE[0];
+      return (
+        <Screen bg={NIGHT} color="#fff">
+          <StatusBar time={hm(now)} color="#fff"/>
+          <div style={{ flex: 1 }}/>
+          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', textAlign: 'center', padding: '0 28px' }}>
+            <AppIcon id={app} size={80} rested/>
+            <div style={{ fontSize: 12, fontWeight: 800, letterSpacing: 1.3, opacity: 0.7, marginTop: 22 }}>WIND-DOWN · {toBed} MIN TO BED</div>
+            <div style={{ fontSize: 27, fontWeight: 800, letterSpacing: -0.6, marginTop: 8, lineHeight: 1.12 }}>{APPS[app].name} is resting until morning.</div>
+            <div style={{ fontSize: 14.5, fontWeight: 500, opacity: 0.75, marginTop: 10, lineHeight: 1.45 }}>Something without a screen instead?</div>
+            <div style={{ marginTop: 18, width: '100%', borderRadius: 18, padding: 14, background: th(pick.cat).grad, color: th(pick.cat).ink, display: 'flex', alignItems: 'center', gap: 12, textAlign: 'left' }}>
+              <Glyph cat={pick.cat} size={26} color={th(pick.cat).ink}/>
+              <div style={{ flex: 1 }}><div style={{ fontSize: 16, fontWeight: 800 }}>{pick.name}</div><div style={{ fontSize: 12.5, fontWeight: 700, opacity: 0.8 }}>{pick.mins} min · {pick.note}</div></div>
+            </div>
+          </div>
+          <div style={{ flex: 1.2 }}/>
+          <div style={{ padding: '0 24px 40px' }}>
+            <button type="button" onClick={onStart} style={{ width: '100%', height: 54, borderRadius: 16, border: 'none', cursor: 'pointer', background: '#fff', color: INK, fontFamily: FONT, fontSize: 15, fontWeight: 800 }}>Start reading</button>
+            <button type="button" onClick={canSnooze ? onSnooze : undefined} disabled={!canSnooze} style={{ width: '100%', height: 46, borderRadius: 16, border: 'none', cursor: canSnooze ? 'pointer' : 'default', background: 'transparent', color: canSnooze ? '#fff' : 'rgba(255,255,255,0.4)', fontFamily: FONT, fontSize: 14.5, fontWeight: 700, marginTop: 6 }}>{canSnooze ? '5 more minutes (once tonight)' : 'Snooze used tonight'}</button>
+          </div>
+        </Screen>
+      );
+    }
+
+    // ─── Today in the wind-down window: screen-free goals on top ─────────
+    function WindToday({ now = 22 * 60 + 15 }) {
+      return (
+        <Screen bg={NIGHT} color="#fff">
+          <StatusBar time={hm(now)} color="#fff"/>
+          <div style={{ padding: '6px 20px 0' }}>
+            <span style={{ fontSize: 10.5, fontWeight: 800, letterSpacing: 1.3, color: INK, background: '#e8eefb', borderRadius: 7, padding: '4px 9px' }}>WIND DOWN</span>
+            <div style={{ display: 'flex', alignItems: 'baseline', gap: 10, marginTop: 10 }}>
+              <span style={{ fontSize: 46, fontWeight: 800, letterSpacing: -2, lineHeight: 0.95 }}>{hm(now)}</span>
+              <span style={{ fontSize: 13, fontWeight: 800, opacity: 0.8 }}>{BED - now} min to bed</span>
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 800, letterSpacing: -0.4, marginTop: 4 }}>Screens off, something small</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginTop: 10, fontSize: 12, fontWeight: 700, background: 'rgba(255,255,255,0.1)', borderRadius: 12, padding: '8px 10px' }}>
+              <span style={{ display: 'flex', gap: 4 }}>{['insta', 'youtube', 'reddit'].map((a) => <AppIcon key={a} id={a} size={22} rested/>)}</span>
+              Instagram, YouTube and Reddit rest until 07:00
+            </div>
+          </div>
+          <div style={{ padding: '16px 16px 0', display: 'flex', flexDirection: 'column', gap: 10 }}>
+            {FREE.slice(0, 3).map((g, i) => {
+              const t = th(g.cat);
+              return (
+                <div key={g.id} style={{ borderRadius: i === 0 ? 24 : 16, padding: i === 0 ? 18 : 13, background: i === 0 ? t.grad : 'rgba(255,255,255,0.08)', color: i === 0 ? t.ink : '#fff', display: 'flex', alignItems: 'center', gap: 12, boxShadow: i === 0 ? '0 16px 34px rgba(0,0,0,0.4)' : 'inset 0 0 0 0.5px rgba(255,255,255,0.1)' }}>
+                  <span style={{ width: 24, height: 24, borderRadius: 99, background: i === 0 ? 'rgba(255,255,255,0.6)' : 'rgba(255,255,255,0.12)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12, fontWeight: 800, flexShrink: 0 }}>{i + 1}</span>
+                  <div style={{ flex: 1 }}>
+                    <div style={{ fontSize: i === 0 ? 22 : 15, fontWeight: 800, letterSpacing: i === 0 ? -0.5 : 0 }}>{g.name}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, fontWeight: 700, opacity: 0.8, marginTop: 3 }}><NoScreen size={12}/>Screen-free · {g.mins} min · {g.note}</div>
+                  </div>
+                  <span style={{ width: i === 0 ? 50 : 34, height: i === 0 ? 50 : 34, borderRadius: 99, background: i === 0 ? t.ink : t.grad, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><svg width={i === 0 ? 16 : 11} height={i === 0 ? 16 : 11} viewBox="0 0 18 18" aria-hidden="true"><path d="M5 3 L15 9 L5 15 Z" fill={i === 0 ? '#fff' : t.ink}/></svg></span>
+                </div>
+              );
+            })}
+          </div>
+          <div style={{ padding: '14px 20px 0', fontSize: 12.5, fontWeight: 600, opacity: 0.65, lineHeight: 1.45 }}>Screen-free goals run face down: the timer lives on the Lock Screen, so there’s nothing to check.</div>
+        </Screen>
+      );
+    }
+
+    // ─── Face-down session: Live Activity on the Lock Screen ─────────────
+    function FaceDown({ now = 22 * 60 + 21, left = 14 * 60 + 12 }) {
+      return (
+        <Screen bg={NIGHT} color="#fff">
+          <StatusBar time={hm(now)} color="#fff"/>
+          <div style={{ textAlign: 'center', marginTop: 18 }}>
+            <div style={{ fontSize: 15, fontWeight: 700, opacity: 0.7 }}>Sunday 29 November</div>
+            <div style={{ fontSize: 84, fontWeight: 700, letterSpacing: -3, lineHeight: 1, marginTop: 4 }}>{hm(now)}</div>
+          </div>
+          <div style={{ flex: 1 }}/>
+          <div style={{ margin: '0 12px 120px', borderRadius: 24, padding: 16, background: 'rgba(30,30,34,0.85)', backdropFilter: 'blur(20px)', WebkitBackdropFilter: 'blur(20px)', display: 'flex', alignItems: 'center', gap: 14 }}>
+            <div style={{ width: 48, height: 48, borderRadius: 14, background: th('side').grad, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Glyph cat="side" size={26} color={th('side').ink}/></div>
+            <div style={{ flex: 1 }}>
+              <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1.1, opacity: 0.6 }}>MOMENTUM · FACE DOWN</div>
+              <div style={{ fontSize: 17, fontWeight: 800 }}>Read one chapter</div>
+              <div style={{ height: 5, borderRadius: 3, background: 'rgba(255,255,255,0.15)', marginTop: 8, overflow: 'hidden' }}><div style={{ width: `${(1 - left / 900) * 100}%`, height: '100%', background: th('side').grad }}/></div>
+            </div>
+            <div style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{String(Math.floor(left / 60)).padStart(2, '0')}:{String(left % 60).padStart(2, '0')}</div>
+          </div>
+        </Screen>
+      );
+    }
+
+    // ─── Settings ─────────────────────────────────────────────────────────
+    function WindSettings() {
+      const [on, setOn] = React.useState(true);
+      const [src, setSrc] = React.useState('sleep');
+      const [len, setLen] = React.useState(60);
+      const [snooze, setSnooze] = React.useState(true);
+      const [free, setFree] = React.useState({ read: true, stretch: true, meditate: true, journal: false });
+      const Seg = ({ value, set, opts }) => (
+        <div style={{ display: 'flex', gap: 6, background: PAPER_2, borderRadius: 12, padding: 4, marginTop: 8 }}>
+          {opts.map(([k, l]) => <button type="button" key={k} onClick={() => set(k)} aria-pressed={value === k} style={{ flex: 1, height: 34, borderRadius: 9, border: 'none', cursor: 'pointer', fontFamily: FONT, fontSize: 12.5, fontWeight: 800, background: value === k ? '#fff' : 'transparent', color: INK, boxShadow: value === k ? '0 1px 3px rgba(60,40,30,0.12)' : 'none' }}>{l}</button>)}
+        </div>
+      );
+      const Card = ({ children, style }) => <div style={{ background: '#fff', borderRadius: 16, padding: 14, boxShadow: '0 1px 3px rgba(60,40,30,0.12)', marginTop: 12, ...style }}>{children}</div>;
+      return (
+        <Screen>
+          <StatusBar time="9:41"/>
+          <div onWheel={(e) => e.stopPropagation()} style={{ padding: '6px 20px 30px', flex: 1, overflowY: 'auto' }}>
+            <Kicker>Me · Screen Time</Kicker>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 6 }}>
+              <div style={{ flex: 1, fontSize: 28, fontWeight: 800, letterSpacing: -0.7 }}>Wind-down</div>
+              <Toggle on={on} label="Wind-down" onClick={() => setOn(!on)}/>
+            </div>
+            <div style={{ fontSize: 13.5, fontWeight: 500, color: INK_SOFT, marginTop: 6, lineHeight: 1.45 }}>Before bed, chosen apps rest and screen-free goals come first. Off by default; one tap to turn off.</div>
+            <div style={{ opacity: on ? 1 : 0.45, pointerEvents: on ? 'auto' : 'none' }}>
+              <Card>
+                <Kicker>Bedtime from</Kicker>
+                <Seg value={src} set={setSrc} opts={[['sleep', 'Sleep data'], ['focus', 'Sleep Focus'], ['manual', 'Set it']]}/>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: INK_SOFT, marginTop: 8, lineHeight: 1.4 }}>
+                  {src === 'sleep' ? 'Usually in bed around 23:00, from your last 14 nights in Health.' : src === 'focus' ? 'Starts when your Sleep Focus turns on (including Wind Down).' : 'In bed around 23:00 · tap to change.'}
+                </div>
+              </Card>
+              <Card>
+                <Kicker>Window</Kicker>
+                <Seg value={len} set={setLen} opts={[[30, '30m'], [45, '45m'], [60, '60m'], [90, '90m']]}/>
+                <div style={{ fontSize: 12.5, fontWeight: 600, color: INK_SOFT, marginTop: 8 }}>{hm(BED - len)} to 23:00, then apps rest until 07:00.</div>
+              </Card>
+              <Card>
+                <Kicker>Apps that rest</Kicker>
+                <div style={{ display: 'flex', gap: 14, marginTop: 10 }}>{['insta', 'youtube', 'reddit'].map((a) => <div key={a} style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}><AppIcon id={a} size={40}/><span style={{ fontSize: 10.5, fontWeight: 700 }}>{APPS[a].name}</span></div>)}
+                  <button type="button" style={{ width: 40, height: 40, borderRadius: 10, border: `1.5px dashed ${INK_DIM}`, background: 'transparent', cursor: 'pointer', fontSize: 18, fontWeight: 800, color: INK }} aria-label="Choose apps">+</button>
+                </div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginTop: 12, borderTop: `0.5px solid ${STROKE}`, paddingTop: 12 }}>
+                  <div style={{ flex: 1 }}><div style={{ fontSize: 14, fontWeight: 800 }}>“5 more minutes”, once a night</div><div style={{ fontSize: 12, fontWeight: 600, color: INK_SOFT }}>Then the rest holds until morning.</div></div>
+                  <Toggle on={snooze} label="Allow one snooze" onClick={() => setSnooze(!snooze)}/>
+                </div>
+              </Card>
+              <Card>
+                <Kicker>Screen-free goals</Kicker>
+                {FREE.map((g, i) => (
+                  <div key={g.id} style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '9px 0', borderTop: i ? `0.5px solid ${STROKE}` : 'none', marginTop: i ? 0 : 6 }}>
+                    <span style={{ width: 30, height: 30, borderRadius: 9, background: th(g.cat).grad, display: 'flex', alignItems: 'center', justifyContent: 'center' }}><Glyph cat={g.cat} size={16} color={th(g.cat).ink}/></span>
+                    <div style={{ flex: 1 }}><div style={{ fontSize: 14, fontWeight: 800 }}>{g.name}</div><div style={{ fontSize: 11.5, fontWeight: 600, color: INK_SOFT }}>{g.note}</div></div>
+                    <Toggle on={free[g.id]} label={`${g.name} is screen-free`} onClick={() => setFree({ ...free, [g.id]: !free[g.id] })}/>
+                  </div>
+                ))}
+              </Card>
+            </div>
+          </div>
+        </Screen>
+      );
+    }
+
+    // ─── Insight: observation, never a health claim ──────────────────────
+    function WindInsight() {
+      const nights = [12, 0, 25, 30, 0, 15, 20, 0, 35, 25, 10, 30, 0, 20];
+      return (
+        <Screen>
+          <StatusBar time="Sun 18:05"/>
+          <div style={{ padding: '6px 20px 0' }}>
+            <Kicker>Stats · last two weeks</Kicker>
+            <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: -0.6, marginTop: 6, lineHeight: 1.1 }}>Screen-free before bed</div>
+            <div style={{ background: '#fff', borderRadius: 18, padding: 16, marginTop: 14, boxShadow: '0 1px 3px rgba(60,40,30,0.12)' }}>
+              <div style={{ display: 'flex', alignItems: 'baseline', gap: 8 }}><span style={{ fontSize: 34, fontWeight: 800, letterSpacing: -1 }}>9 of 14</span><span style={{ fontSize: 13, fontWeight: 700, color: INK_SOFT }}>nights · avg 24 min</span></div>
+              <div style={{ display: 'flex', alignItems: 'flex-end', gap: 5, height: 80, marginTop: 12 }}>
+                {nights.map((v, i) => <div key={i} style={{ flex: 1, height: v ? (v / 35) * 70 + 6 : 6, borderRadius: 4, background: v ? NIGHT : PAPER_2 }}/>)}
+              </div>
+            </div>
+            <div style={{ background: '#fff', borderRadius: 18, padding: 16, marginTop: 12, boxShadow: '0 1px 3px rgba(60,40,30,0.12), inset 0 0 0 1.5px rgba(197,128,221,0.35)' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}><span style={{ width: 22, height: 22, borderRadius: 99, background: ACCENT, color: '#fff', display: 'flex', alignItems: 'center', justifyContent: 'center', fontSize: 12 }} aria-hidden="true">✦</span><Kicker color="#8a4fa0">Momentum noticed</Kicker></div>
+              <div style={{ fontSize: 15.5, fontWeight: 800, lineHeight: 1.35, marginTop: 10 }}>On nights you read before bed, you were asleep <span style={{ color: '#1f7a4d' }}>about 20 minutes earlier</span>.</div>
+              <div style={{ fontSize: 12.5, fontWeight: 600, color: INK_SOFT, marginTop: 6, lineHeight: 1.4 }}>From your Health sleep data, 9 reading nights vs 5 others. An observation, not medical advice.</div>
+              <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+                <button type="button" style={{ flex: 1.5, height: 42, borderRadius: 12, border: 'none', cursor: 'pointer', background: INK, color: '#fff', fontFamily: FONT, fontSize: 13, fontWeight: 800 }}>Make reading the first pick</button>
+                <button type="button" style={{ flex: 1, height: 42, borderRadius: 12, border: 'none', cursor: 'pointer', background: PAPER_2, color: INK, fontFamily: FONT, fontSize: 13, fontWeight: 800 }}>Dismiss</button>
+              </div>
+            </div>
+          </div>
+        </Screen>
+      );
+    }
+
+    // ─── Live: play the evening ──────────────────────────────────────────
+    function LiveEvening() {
+      const START = 21 * 60 + 40, END = 23 * 60 + 10;
+      const [t, setT] = React.useState(START);
+      const [playing, setPlaying] = React.useState(false);
+      const [view, setView] = React.useState('home'); // home | shield | session
+      const [snoozeUntil, setSnoozeUntil] = React.useState(null);
+      const [snoozed, setSnoozed] = React.useState(false);
+      const [log, setLog] = React.useState([{ t: hm(START), text: 'Evening. Apps open normally; wind-down starts at 22:00.' }]);
+      const add = (text) => setLog((l) => [{ t: hm(t), text }, ...l].slice(0, 7));
+      const inWindow = t >= BED - WINDOW;
+      const resting = inWindow && !(snoozeUntil && t < snoozeUntil);
+      const prev = React.useRef(false);
+      React.useEffect(() => { if (inWindow && !prev.current) add('Wind-down window opened. Instagram, YouTube and Reddit rest.'); prev.current = inWindow; }, [inWindow]);
+      React.useEffect(() => { if (snoozeUntil && t >= snoozeUntil) { add('Snooze over. Apps rest again until 07:00.'); setSnoozeUntil(null); } }, [t]);
+      React.useEffect(() => {
+        if (!playing) return;
+        const id = setInterval(() => setT((x) => (x >= END ? x : x + 1)), 250);
+        return () => clearInterval(id);
+      }, [playing]);
+      const tryOpen = (a) => { if (a === 'maps') { add('Maps opened — not on the rest list.'); return; } if (!resting) { add(`${APPS[a].name} opened normally${snoozeUntil ? ' (snoozed)' : ''}.`); return; } setView('shield'); setPlaying(false); };
+      const startRead = () => { setView('session'); add('Read one chapter started, face down. Timer on the Lock Screen.'); setPlaying(true); };
+      const snooze = () => { setSnoozed(true); setSnoozeUntil(t + 5); setView('home'); add('5 more minutes (the one snooze tonight).'); setPlaying(true); };
+      const reset = () => { setT(START); setPlaying(false); setView('home'); setSnoozeUntil(null); setSnoozed(false); setLog([{ t: hm(START), text: 'Evening. Apps open normally; wind-down starts at 22:00.' }]); prev.current = false; };
+      const phone = view === 'shield' ? <WindShield now={t} canSnooze={!snoozed} onStart={startRead} onSnooze={snooze}/>
+        : view === 'session' ? <FaceDown now={t}/>
+        : (
+          <Screen bg={NIGHT} color="#fff">
+            <StatusBar time={hm(t)} color="#fff"/>
+            <div style={{ padding: '10px 22px' }}>
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(4,1fr)', gap: 18, marginTop: 14 }}>
+                {Object.keys(APPS).map((a) => (
+                  <button type="button" key={a} onClick={() => tryOpen(a)} aria-label={`Open ${APPS[a].name}`} style={{ all: 'unset', cursor: 'pointer', display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
+                    <AppIcon id={a} rested={resting && a !== 'maps'}/>
+                    <span style={{ fontSize: 11.5, fontWeight: 700, color: '#fff', fontFamily: FONT }}>{APPS[a].name}</span>
+                  </button>
+                ))}
+              </div>
+              <div style={{ fontSize: 13, fontWeight: 600, opacity: 0.7, marginTop: 28, lineHeight: 1.45 }}>{inWindow ? 'Tap Instagram to see the wind-down screen.' : 'Before 22:00 everything opens normally. Play the evening.'}</div>
+            </div>
+          </Screen>
+        );
+      return (
+        <div style={{ width: '100%', height: '100%', display: 'flex', gap: 28, padding: 28, boxSizing: 'border-box', background: PAPER, borderRadius: 28, fontFamily: FONT, color: INK }}>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column' }}>
+            <Kicker>Bedtime 23:00 · from Health sleep data</Kicker>
+            <div style={{ fontSize: 26, fontWeight: 800, letterSpacing: -0.6, marginTop: 6, lineHeight: 1.1 }}>The last hour gets quieter, and offers something better.</div>
+            <div style={{ fontSize: 13.5, fontWeight: 500, color: INK_SOFT, marginTop: 8, lineHeight: 1.45 }}>Play the evening, open Instagram once the window starts, try the snooze, then start reading.</div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, margin: '18px 0' }}>
+              <button type="button" onClick={() => setPlaying(!playing)} style={{ height: 40, padding: '0 16px', borderRadius: 12, border: 'none', cursor: 'pointer', background: INK, color: '#fff', fontFamily: FONT, fontSize: 13, fontWeight: 800 }}>{playing ? 'Pause' : t >= END ? 'Evening over' : 'Play the evening'}</button>
+              <span style={{ fontSize: 22, fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>{hm(t)}</span>
+              <span style={{ fontSize: 12, fontWeight: 800, borderRadius: 8, padding: '4px 8px', background: inWindow ? '#1b2740' : PAPER_2, color: inWindow ? '#fff' : INK_SOFT }}>{inWindow ? (resting ? 'WIND-DOWN · resting' : 'WIND-DOWN · snoozed') : 'Evening'}</span>
+              <button type="button" onClick={reset} style={{ marginLeft: 'auto', height: 36, padding: '0 12px', borderRadius: 10, border: 'none', cursor: 'pointer', background: PAPER_2, color: INK, fontFamily: FONT, fontSize: 12.5, fontWeight: 800 }}>Reset</button>
+            </div>
+            <Kicker>What happened</Kicker>
+            <div aria-live="polite" style={{ display: 'flex', flexDirection: 'column', gap: 8, marginTop: 10 }}>
+              {log.map((l, i) => <div key={log.length - i} style={{ display: 'flex', gap: 12, opacity: i ? 0.7 : 1 }}><span style={{ width: 44, fontSize: 12, fontWeight: 800, color: INK_SOFT, fontVariantNumeric: 'tabular-nums' }}>{l.t}</span><span style={{ flex: 1, fontSize: 13, fontWeight: 600, lineHeight: 1.4 }}>{l.text}</span></div>)}
+            </div>
+            <div style={{ flex: 1 }}/>
+            <div style={{ fontSize: 12, fontWeight: 500, color: INK_SOFT, lineHeight: 1.5, borderTop: `1px solid ${STROKE}`, paddingTop: 12 }}>
+              Bedtime: HealthKit sleep history (typical in-bed time), the Sleep Focus via a Focus filter, or set once. As far as we know, the Health sleep schedule itself isn’t readable by apps — verify before building. Window: a DeviceActivity schedule; rest: a ManagedSettings shield. If Screen Time Downtime already covers these apps, Momentum suggests the activity instead of shielding twice.
+            </div>
+          </div>
+          <div style={{ flexShrink: 0, alignSelf: 'center' }}><PhoneBezel>{phone}</PhoneBezel></div>
+        </div>
+      );
+    }
+
+    function App() {
+      return (
+        <DesignCanvas minScale={0.18} maxScale={2}>
+          <DCSection id="wind" title="Wind-down · screen-free before bed"
+            subtitle="Opt-in. In the last hour before your bedtime (from Health sleep data or the Sleep Focus), chosen apps rest and Momentum offers a screen-free goal instead. One snooze a night, never a guilt notification.">
+            <DCArtboard id="wind-live" label="Live — play the evening, open a resting app, snooze once, start reading (interactive)" width={1000} height={858}><LiveEvening/></DCArtboard>
+            <DCArtboard id="wind-shield" label="Shield — the rested app offers something to do instead" width={404} height={858}><PhoneBezel><WindShield onStart={() => {}} onSnooze={() => {}}/></PhoneBezel></DCArtboard>
+            <DCArtboard id="wind-today" label="Today in the wind-down window — screen-free goals first" width={404} height={858}><PhoneBezel><WindToday/></PhoneBezel></DCArtboard>
+            <DCArtboard id="wind-facedown" label="Face-down session — the timer lives on the Lock Screen" width={404} height={858}><PhoneBezel><FaceDown/></PhoneBezel></DCArtboard>
+            <DCArtboard id="wind-settings" label="Me → Wind-down — bedtime source, window, apps, screen-free goals" width={404} height={858}><PhoneBezel><WindSettings/></PhoneBezel></DCArtboard>
+            <DCArtboard id="wind-insight" label="Stats — screen-free nights + Momentum noticed (observation, not advice)" width={404} height={858}><PhoneBezel><WindInsight/></PhoneBezel></DCArtboard>
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

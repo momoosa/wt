@@ -105,6 +105,9 @@ struct ContentView: View {
     
     // Shared session actions for child views (eliminates callback prop drilling)
     @State var sessionActions = SessionActions()
+
+    // v2 design (Momentum/V2) — Settings → Design
+    @AppStorage("useV2Design") var useV2Design = false
     
     // Pending celebration data (held until NowPlayingView fullScreenCover dismisses)
     @State var pendingCelebrationData: CelebrationData?
@@ -133,7 +136,11 @@ struct ContentView: View {
             // MARK: Home Tab
             Tab("Home", systemImage: "house.fill", value: AppTab.home) {
                 NavigationStack {
-                    homeTabContent
+                    if useV2Design {
+                        todayV3Content
+                    } else {
+                        homeTabContent
+                    }
                 }
             }
 
@@ -897,24 +904,28 @@ struct ContentView: View {
     private var nowPlayingView: some View {
         Group {
             if let (session, activeSession) = miniPlayerSession {
-                NowPlayingView(
-                    session: session,
-                    activeSessionDetails: activeSession,
-                    intervalTimer: timerManager?.intervalTimer ?? IntervalTimerManager(),
-                    onStopTapped: {
-                        handleTimerToggle(for: session)
-                    },
-                    onPauseTapped: {
-                        if activeSession.isPaused {
-                            timerManager?.resumeTimer()
-                        } else {
-                            timerManager?.pauseTimer()
+                if useV2Design {
+                    nowPlayingV2(session: session, activeSession: activeSession)
+                } else {
+                    NowPlayingView(
+                        session: session,
+                        activeSessionDetails: activeSession,
+                        intervalTimer: timerManager?.intervalTimer ?? IntervalTimerManager(),
+                        onStopTapped: {
+                            handleTimerToggle(for: session)
+                        },
+                        onPauseTapped: {
+                            if activeSession.isPaused {
+                                timerManager?.resumeTimer()
+                            } else {
+                                timerManager?.pauseTimer()
+                            }
+                        },
+                        onAdjustStartTime: { adjustment in
+                            handleStartTimeAdjustment(for: session, adjustment: adjustment)
                         }
-                    },
-                    onAdjustStartTime: { adjustment in
-                        handleStartTimeAdjustment(for: session, adjustment: adjustment)
-                    }
-                )
+                    )
+                }
             }
         }
     }

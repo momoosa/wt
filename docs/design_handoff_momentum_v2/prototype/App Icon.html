@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — App icon explorations</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="app-icons.jsx"></script>
+
+  <script type="text/babel" data-presets="react">
+    function App() {
+      const LEAD = MarkComet; // featured mark for finishes / ladder / context
+      return (
+        <DesignCanvas minScale={0.18} maxScale={2}>
+          <DCSection id="concepts" title="App icon — six marks"
+            subtitle="Each mark in white on Momentum's signature Sunset gradient (#FF9D8E → #ED7A9C → #C580DD), the same gradient used for the Glow header & CTA. Pick a direction.">
+            <DCArtboard id="grid" label="Concepts" width={760} height={760}>
+              <ConceptGrid/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="momentum" title="More momentum ideas"
+            subtitle="Built around the weekly bar chart you flagged, plus other ways to say momentum — trend lines, the app's 7-day streak dots, velocity and physical roll.">
+            <DCArtboard id="grid2" label="Momentum concepts" width={760} height={760}>
+              <ConceptGrid2/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="week-finishes" title="Week — finishes"
+            subtitle="The weekly bar chart across the three background treatments.">
+            <DCArtboard id="week-fin" label="Gradient · Ink · Light" width={760} height={340}>
+              <FinishRow LeadMark={MarkWeek}/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="week-ladder" title="Week — size ladder"
+            subtitle="Seven bars stay legible down to the 60px notification badge.">
+            <DCArtboard id="week-lad" label="1024 → 60" width={620} height={320}>
+              <SizeLadder LeadMark={MarkWeek}/>
+            </DCArtboard>
+            <DCArtboard id="week-home" label="Home screen" width={360} height={660}>
+              <HomeScreen LeadMark={MarkWeek}/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="heatmap" title="Heatmap & symmetry"
+            subtitle="A GitHub-style contribution grid that lights its cells into an M (symmetric by nature), plus symmetric summit marks. Heatmap M ties straight to the app's tracking data.">
+            <DCArtboard id="grid3" label="Heatmap + symmetric concepts" width={760} height={760}>
+              <ConceptGrid3/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="heatm-full" title="Heatmap M — full bleed"
+            subtitle="The grid now fills the whole icon, with the M lit bright and embedded in a field of scattered low-opacity cells so it reads as live activity, not a clean cutout. Pick a density.">
+            <DCArtboard id="heatm-density" label="Grid density" width={760} height={340}>
+              <HeatDensityRow/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="heatm-finishes" title="Heatmap M — finishes"
+            subtitle="The full-bleed grid across the three background treatments (11×11).">
+            <DCArtboard id="heatm-fin" label="Gradient · Ink · Light" width={760} height={340}>
+              <HeatFinishRow N={11}/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="heatm-ladder" title="Heatmap M — size ladder & context"
+            subtitle="The lit M holds down small; Pixel M stays as the clean fallback for the tiniest sizes.">
+            <DCArtboard id="heatm-lad" label="Full bleed · 1024 → 60" width={620} height={320}>
+              <SizeLadder LeadMark={HeatMFull}/>
+            </DCArtboard>
+            <DCArtboard id="heatm-lad2" label="Pixel M · 1024 → 60" width={620} height={320}>
+              <SizeLadder LeadMark={MarkPixelM}/>
+            </DCArtboard>
+            <DCArtboard id="heatm-home" label="Home screen" width={360} height={660}>
+              <HomeScreen LeadMark={HeatMFull}/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="ocean" title="Heatmap M — Ocean (13×13)"
+            subtitle="The 13×13 grid in Momentum's Ocean palette (#A8DCFF → #6FB3E8 → #3D7FB8), shown next to the signature Sunset for comparison.">
+            <DCArtboard id="ocean-compare" label="Sunset vs Ocean" width={620} height={340}>
+              <OceanCompareRow/>
+            </DCArtboard>
+            <DCArtboard id="ocean-fin" label="Primary · Dark · Light · Tinted" width={1020} height={340}>
+              <OceanFinishRow/>
+            </DCArtboard>
+            <DCArtboard id="ocean-dark-alt" label="Dark alternates — solid fill + dense grid" width={1000} height={320}>
+              <DarkAltRow/>
+            </DCArtboard>
+            <DCArtboard id="ocean-lad" label="Ocean · 1024 → 60" width={620} height={320}>
+              <OceanLadder/>
+            </DCArtboard>
+            <DCArtboard id="ocean-home" label="Home screen" width={360} height={660}>
+              <OceanHome/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="ocean-dark-heat" title="Heatmap — Dark Ocean, no letter"
+            subtitle="A pure GitHub-style activity field — no M — in a deepened Ocean palette (#2C6CA6 → #184A7C → #0A2B4C). Cells fade scattered-to-bright like live tracking data.">
+            <DCArtboard id="ocean-dark-heat-fin" label="Density & fill" width={780} height={360}>
+              <OceanDarkHeatRow/>
+            </DCArtboard>
+            <DCArtboard id="ocean-dark-heat-lad" label="Dark Ocean · 1024 → 60" width={620} height={320}>
+              <OceanDarkLadder/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="finishes" title="Comet — finishes"
+            subtitle="The featured mark across three background treatments. Swap the lead by changing one constant if you prefer another concept.">
+            <DCArtboard id="finishes" label="Gradient · Ink · Light" width={760} height={340}>
+              <FinishRow LeadMark={LEAD}/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="ladder" title="Size ladder"
+            subtitle="The mark holds from the 1024px App Store tile down to a 60px notification badge — no detail that collapses at small sizes.">
+            <DCArtboard id="ladder" label="1024 → 60" width={620} height={320}>
+              <SizeLadder LeadMark={LEAD}/>
+            </DCArtboard>
+          </DCSection>
+
+          <DCSection id="context" title="On the home screen"
+            subtitle="The icon among neutral neighbours, on a dark wallpaper and a light one.">
+            <DCArtboard id="home" label="Home screen" width={360} height={660}>
+              <HomeScreen LeadMark={LEAD}/>
+            </DCArtboard>
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>
