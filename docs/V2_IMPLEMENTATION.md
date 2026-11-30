@@ -54,7 +54,7 @@ A one-time **migration** (`MomentStore.migrateIfNeeded`) turns each smart `GoalT
 
 - **DeviceActivity monitor extension.** The source and steps are in `MomentumDeviceActivityMonitor/README.md`. It's needed to enforce wind-down, and to re-lock paired apps after a pause, while the app is closed.
 - **Place signal.** Place conditions stay false until region monitoring feeds `MomentContext.place`. Weather, calendar, mood, bedtime and chained goals are live; Focus and rings aren't yet.
-- **Target kinds in the goal editor.** `TargetKind` exists and is tested, but goals still use the existing daily / weekly targets. Add a stored kind (SwiftData field or the JSON store) and editor UI (README §13).
+- **Goal editor v2.** Now designed: README §17 and `prototype/Goal Editor v2.html`. Build `GoalEditorV2View` (rhythm token → `TargetKind`, "If you miss one" line, moments + limits, intervals with mixed timer/counter steps and repeat groups). It needs `Interval.repsTarget` and `IntervalList.layoutData` (§17.6) and a stored `TargetKind`.
 - **Widgets / Live Activities v2, full dark mode, mini player.** These aren't designed yet (README §13).
 - **Paywall v2.** Not wired: the existing `SubscriptionManager` / RevenueCat flow is unchanged.
 

@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — Goal editor v2</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <script src="goals-data.js"></script>
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="glow-kit.jsx"></script>
+  <script type="text/babel" src="goal-editor-v3.jsx"></script>
+  <script type="text/babel" data-presets="react">
+    // Slim iPhone bezel — the directions render their own status bars, so this
+    // just gives them rounded corners + dynamic island + home indicator.
+    function PhoneBezel({ children, width = 390, height = 844, indicatorLight = false, frameColor = '#1a1a1a' }) {
+      return (
+        <div style={{
+          width: width + 14, height: height + 14, padding: 7, boxSizing: 'border-box',
+          borderRadius: 56, background: frameColor, position: 'relative',
+          boxShadow: '0 1px 1px rgba(255,255,255,0.4) inset, 0 -1px 1px rgba(0,0,0,0.4) inset, 0 24px 64px rgba(30,20,15,0.18)',
+        }}>
+          <div style={{
+            width: '100%', height: '100%', borderRadius: 48, overflow: 'hidden',
+            position: 'relative', background: '#000',
+          }}>
+            {children}
+            {/* Dynamic island */}
+            <div style={{
+              position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)',
+              width: 122, height: 36, borderRadius: 22, background: '#000', zIndex: 200,
+              pointerEvents: 'none',
+            }}/>
+            {/* Home indicator */}
+            <div style={{
+              position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
+              width: 134, height: 5, borderRadius: 100, zIndex: 200, pointerEvents: 'none',
+              background: indicatorLight ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.28)',
+            }}/>
+          </div>
+        </div>
+      );
+    }
+
+    const PHONE_W = 390, PHONE_H = 844;
+    const ART_W = PHONE_W + 14, ART_H = PHONE_H + 14;
+
+    function Why() {
+      const { INK, INK_SOFT } = window.GLOW_KIT;
+      const rows = [
+        ['Sentence builder', 'Keep — the core', 'Reads like the goal itself and scales to complex cases without becoming a form. Already the current direction.'],
+        ['Per-day cadence + session shape', 'Fold in', 'Became the RHYTHM token. “a day” alone couldn’t say 3–5×, most nights, 8 spaced out, 21:00 important, or whenever.'],
+        ['Metric split (time · reps · steps)', 'Fold in', 'Reps live in Routine steps (scenario 8). Steps / kcal stay as Apple Health auto-track, not a separate family.'],
+        ['Rule cards D4 (recommend-when)', 'Replace', 'v2 moved triggers to Moments. The editor shows which moments a goal is in, plus hard “Only…” limits.'],
+        ['AI pre-fill (describe it)', 'Keep, simplify', 'Describe → the same editor, pre-filled. The behaviour line is the confirmation — no separate confidence tiers.'],
+        ['Checklists', 'Keep as-is', 'Still a goal option, orthogonal to the scenarios. Add as a fourth session type later.'],
+      ];
+      return (
+        <div style={{ width: 780, padding: 36, background: '#fff', borderRadius: 28, fontFamily: 'Inter Tight, sans-serif', color: INK, boxSizing: 'border-box' }}>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1.4, color: INK_SOFT }}>RECOMMENDATION</div>
+          <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: -0.8, margin: '6px 0 10px' }}>Sentence builder + a rhythm token + a behaviour line.</div>
+          <div style={{ fontSize: 15, color: INK_SOFT, lineHeight: 1.5, marginBottom: 22 }}>
+            The scenarios are mostly about <b style={{ color: INK }}>forgiveness rules</b> — when something counts as missed, what counts as extra, what escalates.
+            So the editor states it back in one line (“If you miss one…”), and the rhythm token picks the rule. Triggers moved to Moments, so the editor only links to them.
+          </div>
+          {rows.map(([a, b, c]) => (
+            <div key={a} style={{ display: 'grid', gridTemplateColumns: '220px 110px 1fr', gap: 14, padding: '12px 0', borderTop: '1px solid rgba(28,28,30,0.08)', fontSize: 13.5, lineHeight: 1.45 }}>
+              <b>{a}</b>
+              <span style={{ fontWeight: 800, color: b.startsWith('Replace') ? '#C0392B' : (b.startsWith('Keep') ? '#2E8B57' : '#8A5A00') }}>{b}</span>
+              <span style={{ color: INK_SOFT }}>{c}</span>
+            </div>
+          ))}
+          <div style={{ fontSize: 13.5, color: INK_SOFT, marginTop: 18, lineHeight: 1.5 }}>
+            <b style={{ color: INK }}>Rhythms → model:</b> a week = minutesPerWeek / sessionsPerWeek(min, stretch) · every day = daily · most days = mostDays ·
+            times a day = countPerDay(n, spacing) · at a set time = fixedTime(critical) · whenever it fits = opportunistic — the TargetKind already in MomentumKit, with tests.
+          </div>
+        </div>
+      );
+    }
+
+    const S = [
+      ['s1', '1 · Dermadry — 5×/week, only at home'], ['s2', '2 · Meditate — daily, morning OR evening'],
+      ['s3', '3 · Nurosym — 3–5×/week (stretch)'], ['s4', '4 · Weekend big clean — covers a missed daily clean'],
+      ['s5', '5 · Walk — whenever the weather fits'], ['s6', '6 · Stretching — routine of 6 × 30s'],
+      ['s7', '7 · Water — 8×/day, about every 2 h'], ['s8', '8 · Physio — after the gym, rep steps'],
+      ['s9', '9 · Medication — 21:00, important'], ['s10', '10 · Read — most nights, screen-free'],
+      ['s11', '11 · Meditate on WFH days — between meetings'],
+    ];
+
+    function App() {
+      return (
+        <DesignCanvas minScale={0.15} maxScale={2}>
+          <DCSection id="why" title="Goal editor v2 — what I'd build"
+            subtitle="Reviewed every existing editor exploration against the 11 scenarios and the v2 model (moments own triggers, no streaks).">
+            <DCArtboard id="why-card" label="Recommendation" width={780} height={760}>
+              <Why/>
+            </DCArtboard>
+            <DCArtboard id="create" label="Interactive — describe it → pre-filled editor (try an example, tap any token)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><GoalEditorV3App startInCreate/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="guitar" label="Everyday goal — Guitar, 60 min a week" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><GoalEditorV3App scenario="guitar"/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="foot" label="Mixed intervals — 10 toe-curl reps (counter), then 2 × 30s heel stretch (timer)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><GoalEditorV3App scenario="foot"/></PhoneBezel>
+            </DCArtboard>
+            <DCArtboard id="run" label="Intervals — Morning run: warm-up, 6 × (run 4m / walk 1m), cool-down (scroll to The session)" width={ART_W} height={ART_H}>
+              <PhoneBezel width={PHONE_W} height={PHONE_H}><GoalEditorV3App scenario="run"/></PhoneBezel>
+            </DCArtboard>
+          </DCSection>
+          <DCSection id="scenarios" title="The 11 scenarios in the editor"
+            subtitle="Each artboard is the same editor, pre-filled. The rhythm token, the ‘If you miss one’ line, the Today preview and the sections adapt. Every token opens a picker.">
+            {S.map(([k, label]) => (
+              <DCArtboard key={k} id={'sc-' + k} label={label} width={ART_W} height={ART_H}>
+                <PhoneBezel width={PHONE_W} height={PHONE_H}><GoalEditorV3App scenario={k}/></PhoneBezel>
+              </DCArtboard>
+            ))}
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

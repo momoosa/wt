@@ -1,5 +1,5 @@
 // Momentum — data model sketch (handoff v2)
-// Reference for README §3, §9 and §16. Value types here; wrap them in SwiftData
+// Reference for README §3, §9, §16 and §17 (goal editor). Value types here; wrap them in SwiftData
 // @Model classes (or store as Codable blobs) in the app. Compiles standalone
 // against Foundation only.
 
@@ -50,21 +50,72 @@ enum Target: Codable, Hashable {
 
 /// Constraints on a goal — never triggers (README §3.1 rule 3).
 enum Limit: Codable, Hashable {
-    case onlyBefore(minuteOfDay: Int)
-    case onlyAfter(minuteOfDay: Int)
-    case days(Set<Weekday>)
-    case place(PlaceID)
-    case allowedInWorkFocus
+    case onlyAt(PlaceID)                         // "Only at home"
+    case onlyBefore(minuteOfDay: Int)            // "Only before 09:00"
+    case onlyAfter(minuteOfDay: Int)             // "Only after 19:00"
+    case window(startMinute: Int, endMinute: Int) // "Only 08:00–20:00"
+    case days(Set<Weekday>)                      // "Weekdays only" / "Weekends only"
+    case notDuringWorkFocus
 }
 
-/// One step of an interval session. Either timed (`seconds`) or rep-based (`reps`).
-struct Interval: Codable, Hashable, Identifiable {
+/// One step of an interval routine (README §17.6). Mixed routines are normal:
+/// a counter step (waits for "Done") can sit next to timed steps.
+struct IntervalStep: Codable, Hashable, Identifiable {
+    enum Kind: String, Codable { case effort, rest }
+    enum Measure: Codable, Hashable {
+        case timed(seconds: Int)
+        /// "10", "3 × 12" — free text shown as-is; the step waits for "Done".
+        case reps(String)
+    }
     var id = UUID()
     var name: String
-    var note: String?
-    var seconds: Int?
-    var reps: Int?
-    var isRest: Bool = false
+    var kind: Kind = .effort
+    var measure: Measure
+}
+
+/// A routine is a list of steps and repeat groups (one level deep).
+enum IntervalItem: Codable, Hashable {
+    case step(IntervalStep)
+    case group(times: Int, steps: [IntervalStep])
+
+    /// Flattened in play order — what the timer, setlist and Live Activity use.
+    static func expand(_ items: [IntervalItem]) -> [IntervalStep] {
+        items.flatMap { item -> [IntervalStep] in
+            switch item {
+            case .step(let s): return [s]
+            case .group(let times, let steps): return Array(repeating: steps, count: max(times, 1)).flatMap { $0 }
+            }
+        }
+    }
+
+    static func totalSeconds(_ items: [IntervalItem]) -> Int {
+        expand(items).reduce(0) { sum, s in
+            if case .timed(let sec) = s.measure { return sum + sec }
+            return sum
+        }
+    }
+}
+
+/// Templates offered in the editor (README §17.6).
+enum IntervalTemplates {
+    static let runWalk: [IntervalItem] = [
+        .step(.init(name: "Warm-up walk", kind: .rest, measure: .timed(seconds: 300))),
+        .group(times: 6, steps: [.init(name: "Run", measure: .timed(seconds: 240)),
+                                 .init(name: "Walk", kind: .rest, measure: .timed(seconds: 60))]),
+        .step(.init(name: "Cool-down", kind: .rest, measure: .timed(seconds: 300))),
+    ]
+    static let footRehab: [IntervalItem] = [
+        .step(.init(name: "Toe curls", measure: .reps("10"))),
+        .group(times: 2, steps: [.init(name: "Heel stretch", measure: .timed(seconds: 30)),
+                                 .init(name: "Rest", kind: .rest, measure: .timed(seconds: 10))]),
+    ]
+}
+
+/// How each session is done (README §17.5).
+enum SessionType: Codable, Hashable {
+    case timer(minutes: Int, shortVersionMinutes: Int?)
+    case intervals([IntervalItem])
+    case tick
 }
 
 /// Scenario 4: a larger goal can absorb a missed smaller one.
@@ -80,10 +131,8 @@ struct Goal: Codable, Hashable, Identifiable {
     var name: String
     var theme: ThemeKey
     var target: Target
-    /// Default session length. nil = log with a tick, no timer.
-    var sessionMinutes: Int?
-    /// nil = single block.
-    var intervals: [Interval]?
+    /// Timer / intervals / tick (README §17.5).
+    var session: SessionType
     var limits: [Limit] = []
     var screenFree: Bool = false
     var nudgesEnabled: Bool = true

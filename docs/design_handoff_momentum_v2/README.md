@@ -26,6 +26,9 @@
 - **Scripted, not real:** the ranking, moments, insights and sample data in the
   prototypes are hard-coded. §11 proposes the real engine.
 - **Read §13 (Not designed yet)** before inventing anything — stop and ask instead.
+- **§17 Goal editor** — sentence builder with a rhythm token, an "If you miss
+  one" line, moments + limits, and an intervals editor (mixed timer / counter
+  steps, repeat groups). Supersedes `Goal Editors.html`.
 - **§16 Scenarios** are the acceptance tests: eleven real goals the model,
   ranking and notifications must handle (quotas, either/or slots, counts,
   chained goals, critical fixed times…).
@@ -502,14 +505,14 @@ struct Goal: Identifiable, Codable {
   var name: String
   var theme: ThemeKey
   var target: Target                  // §3.4 — minutesPerWeek, sessionsPerWeek(min,stretch), daily, mostDays, countPerDay, opportunistic, fixedTime
-  var sessionMinutes: Int?            // nil = log without a timer
+  var session: SessionType            // .timer(minutes) · .intervals([IntervalItem]) · .tick — §17.5
   var linkedGoal: GoalLink?           // scenario 4 (absorbs)
-  var intervals: [Interval]?          // nil = single block
   var limits: [Limit]                 // e.g. .onlyBefore(9*60), .days([.mon,.wed])
   var screenFree: Bool
   var nudgesEnabled: Bool
 }
-struct Interval: Codable { var name: String; var note: String?; var seconds: Int?; var reps: Int?; var isRest: Bool } // reps → advance on "Done set" (scenario 8)
+enum IntervalItem: Codable { case step(IntervalStep), group(times: Int, steps: [IntervalStep]) } // §17.6
+struct IntervalStep: Codable { var name: String; var kind: Kind /* effort, rest */; var measure: Measure /* .timed(seconds) | .reps("10") */ }
 
 struct Moment: Identifiable, Codable {
   var id: UUID; var name: String; var isEnabled: Bool
@@ -594,9 +597,7 @@ keep state changes as cross-fades.
 
 ## 13. Not designed yet — stop and ask
 
-- **Goal create / edit** (the + button). Sources: `Goal Editors.html` (archived,
-  recommended direction: sentence builder) — needs a pass for weekly targets,
-  intervals, limits, screen-free, moments.
+- ~~Goal create / edit~~ — **now designed, see §17.**
 - **Moment editor** incl. theme membership + exclusions.
 - **Theme settings** screen (colour, icon, paired apps) beyond Paired Apps page.
 - **Recap banner** on Today; **Notifications settings** screen (§7).
@@ -608,10 +609,9 @@ keep state changes as cross-fades.
 - **Planner sheet** still uses the older filter model — align with moments.
 - **Add entry / Skip today / Edit goal** flows from goal detail.
 - **Settings** (account, data export, privacy) and the after-meeting lock entry in Me.
-- **Scenario-driven UI** (§16): count rings (water), linked goals (daily clean ↔
-  weekend clean), chained goals ("after Gym"), rep-based steps, critical
-  fixed-time goals, range targets (3–5×). The model supports them; the screens
-  don't show them yet.
+- **Scenario-driven UI on Today / detail** (§16): count rings (water), linked-goal
+  cards, critical fixed-time styling. The **editor** for all of them is designed
+  (§17); Today and goal detail still need their variants.
 
 ---
 
@@ -635,6 +635,7 @@ Main design (in the design project): `Momentum.html` (section "main"),
 `design_handoff_momentum_v2/prototype/Main.html`, `main-app.jsx`,
 `today-moment.jsx`, `session-v2.jsx`, `onboarding-alt.jsx`, `glow-kit.jsx`,
 `goals-data.js`, `planner-sheet.jsx`, `design-canvas.jsx` (scaffolding).
+Goal editor: `Goal Editor v2.html` + `goal-editor-v3.jsx` (§17).
 Feature pages: `Meditation Moments.html`, `Paired Apps.html`, `Wind Down.html`,
 `Scenarios.html`, `Glow Design System.html`, `App Icon.html`,
 `Widgets & Live Activities.html` (pre-v2, reference only).
@@ -660,7 +661,7 @@ not designed yet. Write unit tests named after them (`testScenario01_Dermadry…
 | 5 | **Walk when the weather is good** | `opportunistic`; in moment "Dry evening" (weather + time) | Appears only when the moment fires, ranks high while it does, vanishes without guilt. Never missed, never in catch-up, never in the review's "missed". | Model ✓ · UI ✓ (waiting row) |
 | 6 | **Stretching routine** — 6 stretches × 30 s | `daily`; `intervals` = 6 steps × 30 s | Now playing in **intervals** mode: mini ring + setlist, auto-advance, skip. Completion = whole routine. | Model ✓ · UI ✓ (Now playing v2) |
 | 7 | **Drink water** — 8×/day, ~2 h apart | `countPerDay(8, 120)`; log with a tick, no timer | Progress ring "3 of 8". One prompt at a time, `spacing` after the last log; never eight at once. Counts toward the daily notification budget only if the user enables nudges for it (off by default). | Model ✓ · count UI not designed |
-| 8 | **Physio after the gym** — 3 exercises × reps | Condition `.afterGoalCompleted(gym)` on a moment; intervals with `reps` instead of `seconds` | Appears only once Gym is logged that day (window 3 h), ranks first. Steps advance on "Done set", not on a timer. | Model ✓ · rep steps not designed |
+| 8 | **Physio after the gym** — 3 exercises × reps | Condition `.afterGoalCompleted(gym)` on a moment; intervals with `reps` instead of `seconds` | Appears only once Gym is logged that day (window 3 h), ranks first. Steps advance on "Done set", not on a timer. | Model ✓ · editor ✓ (§17.6) |
 | 9 | **Take medication** — 21:00, non-negotiable | `fixedTime(21:00, critical: true)` | Top of Today from 20:30; time-sensitive notification at 21:00 + one follow-up at 21:30; excluded from budget/back-off (§7). Not shown in Stats charts by default. | Model ✓ · critical UI not designed |
 | 10 | **Read before bed** — most nights, 15+ min, evening only | `mostDays(5, 15)`; limit `.onlyAfter(19:00)`; `screenFree` | Missing a night is fine. **No streak** (decided) — weekly "5 of 7 nights" instead. Ranks first in wind-down; runs face-down. | Model ✓ · UI ✓ (wind-down) |
 | 11 | **Meditate on WFH days** — 10 min (or 2), after a meeting + 15 min free | Moment with `.afterMeetingEnds(minGap: 15)` + `.wfhDay`; optional lock | Max 2 calendar nudges, Later → next gap, 21:00 fallback with the 2-min version; optional distraction lock; review suggests moving the moment. | Model ✓ · UI ✓ (Meditation Moments page) |
@@ -671,3 +672,232 @@ Decisions the scenarios surfaced (already applied above):
 - Critical goals are the single exception to the notification policy.
 - Linked goals stay separate goals with an `absorbs` relation, so each keeps its
   own stats.
+
+---
+
+## 17. Goal editor v2 (create + edit)
+
+**Prototype:** `Goal Editor v2.html` (in the design project and in
+`prototype/`). Code: `goal-editor-v3.jsx`. It replaces every direction in the
+archived `Goal Editors.html`. The sentence builder survives; the per-goal rule
+cards (D4) are dropped because triggers now live on Moments.
+
+Artboards: the recommendation card · interactive *describe it → editor* ·
+Guitar (everyday) · Morning run (intervals) · Foot rehab (mixed intervals) ·
+one artboard per scenario 1–11.
+
+### 17.1 Layout (top → bottom)
+
+1. **Top bar**: ✕ (close; confirm discard if dirty) · "NEW GOAL" / "EDIT GOAL" + goal name.
+2. (New goals made from text) **"From '…' — tap anything to change it."** with a sunset ✦.
+3. **① Goal & rhythm** card:
+   - **Theme chip** (gradient tile + name ▾), with the caption "theme · picked for you". It opens a 2-column theme grid.
+   - **The sentence** (§17.2), 26pt title + 22pt tappable tokens.
+   - **Session line** under it (14pt): "each session [20 min]" / "each session, [6 × Run 4m / Walk 1m · 40 min]" / "logged with [a tick] — no timer".
+   - **"IF YOU MISS ONE"** box (§17.3): a paper background and a dark round icon. It turns red-tinted (`#FDECEA`, red icon) for critical goals.
+   - A footer row: the weekly load ("≈ 3h 30m a week", "56 a week", "no target") · "No streaks — weekly view".
+4. **② When it shows up** (§17.4) — the moments the goal is in + "Only…" limits.
+5. **③ The session** (§17.5–17.6) — Timer · Intervals · Just a tick.
+6. **④ Extras** (§17.8).
+7. **Bottom tray** (fixed, solid paper, with an 18pt paper shadow upward so content fades under it):
+   - **"ON TODAY"** label.
+   - The **live preview card** (§17.7).
+   - **SAVE GOAL** (ink, 56pt, 18 radius).
+
+   The scroll content needs ~200pt bottom inset.
+8. **Picker sheets** slide up from the bottom. **The preview card rides on top of the open sheet** (10pt above it), so edits are visible while picking. Every sheet has a title + a dark "Done" pill. There's no separate confirm: changes apply live.
+
+### 17.2 The sentence — grammar per rhythm
+
+Tokens = theme `tint` fill, theme `ink` text, 11pt radius, 800 weight. Words
+between them are plain 22pt ink. Every token opens a sheet.
+
+| Rhythm (token text) | Sentence | Tokens → sheet | TargetKind |
+|---|---|---|---|
+| **a week** (minutes) | Guitar — [1h] a [week]. | minutes/week → DurationField + presets 30m–3h · "week" → rhythm | `.minutesPerWeek(n)` |
+| **a week** (sessions) | Nurosym — [3–5] [times] a [week]. | count → stepper + **"Add a stretch"** toggle (second stepper "up to N×") · "times" → Sessions / Minutes | `.sessionsPerWeek(min, stretch)` (stretch == min when off) |
+| **every day** | Meditate — [10 min] [every day]. | minutes → DurationField | `.daily(minutes)` |
+| **most days** | Read — [15 min] on [most days] [5 of 7]. | "5 of 7" → stepper 2–6 | `.mostDays(perWeek, minutes)` |
+| **times a day** | Water — [8] times [a day], about every [2h]. | count → stepper 2–16 · spacing → DurationField (15-min steps) + presets | `.countPerDay(n, spacingMinutes)` |
+| **at a set time** | Medication — [at] [21:00] every day [important]. | time → presets/time picker + **Important** toggle; "important" is an ink-filled token, shown only when on | `.fixedTime(minuteOfDay, critical)` |
+| **whenever it fits** | Walk — [whenever it fits]. | — | `.opportunistic` |
+
+**Rhythm sheet ("How often?")** — six rows with a one-line description each:
+- A week: "Sessions or minutes across the week. Best for most goals."
+- Every day: "Once a day, whenever a moment fits."
+- Most days: "A forgiving number of days — missing one is fine."
+- Times a day: "Little and often, spaced through the day."
+- At a set time: "Same time every day. Can be marked important."
+- Whenever it fits: "No target. Shows up when its moment does."
+
+When you switch rhythm, carry values across where they make sense (session
+minutes, count), and default the rest:
+- week: 3×, 20 min
+- day: 10 min
+- most days: 5 of 7, 15 min
+- times a day: 8×, every 2h, session = tick
+- set time: 21:00, session = tick (unless it's intervals)
+- whenever: 30 min
+
+### 17.3 "If you miss one" — copy (must match the rules in MomentumKit)
+
+| Case | Copy |
+|---|---|
+| sessionsPerWeek, stretch > min | "Momentum pushes for **{min}**. Sessions {min+1}–{stretch} are offered as gentle extras — never catch-up." |
+| sessionsPerWeek, stretch == min | "Missed days don't stack — the weekly count is the truth. It moves up late in the week if you're behind." |
+| minutesPerWeek | "Minutes count wherever they land. Behind pace shows **Catch up**; no streaks." |
+| daily | "Skip a moment and it waits for the next one. Only counts as missed at the end of the day." (+ " — with a **{n}-min** version at night" if a short version is set) |
+| mostDays | "Missing a night is fine. Only behind when **{perWeek}** is out of reach this week." |
+| countPerDay | "One reminder at a time, about **{spacing}** after the last. Never all at once." |
+| fixedTime, critical | "Top of Today from 30 min before, an alert at **{time}** and one follow-up. Doesn't use your nudge budget." (red-tinted box) |
+| fixedTime | "Moves to the top of Today around **{time}**. One quiet nudge if you allow it." |
+| opportunistic | "Never missed, never in catch-up. It appears when its moment does and vanishes without guilt." |
+
+Icons: ↗ stretch · ⟳ weekly · ◐ daily · ☾ most days · ◔ count · ! critical · ◷ fixed · ∞ whenever.
+
+### 17.4 When it shows up
+
+- **IN THESE MOMENTS**: chips (theme tint), each one a moment the goal belongs to. Theme membership shows a faded suffix ("Wind down *via Mindfulness*"). ✕ on a chip removes the goal from that moment. For theme membership, ✕ adds an **exclusion** (Moment rules 1–2, §3.1).
+- **Empty states:**
+  - no moments: "None yet — offered whenever it fits your day."
+  - set time: "Its time is the moment — {time}."
+  - times a day: "Spacing decides — no moment needed."
+- **"+ Add to a moment"** (dashed chip) opens a sheet listing existing moments as toggles. The last row is "+ New moment for {goal}", which opens the Moment editor with this goal pre-included.
+- **ONLY…**: limit chips + "+ Only when…" (dashed). Sheet options:
+  - Only at home
+  - Only before 09:00 / after 19:00 / a custom window
+  - Weekdays only / Weekends only
+  - Not during Work Focus
+
+  Footnote: "'Only' rules are hard limits — the goal never shows outside them." These map to `Limit` (Models.swift). They are filters, never triggers.
+
+### 17.5 The session — three types
+
+Segmented control: **Timer · Intervals · Just a tick**.
+
+- **Timer**: "One block of **{n}** in Now playing." (+ "· short version {n} min when you're drained or it's late" if set)
+- **Just a tick**: "Tap ✓ on Today or the widget." For times-a-day: "Each tick counts one." Today's play button becomes ✓.
+- **Intervals**: §17.6.
+
+### 17.6 Intervals editor
+
+- **Templates** (horizontal dashed chips; one tap replaces the routine):
+  - Run / walk: warm-up walk 5m, then 6 × (Run 4m · Walk 1m), then cool-down 5m.
+  - HIIT 40/20: 3m, then 8 × (40s · 20s rest), then 3m.
+  - Pomodoro: 4 × (Focus 25m · Break 5m).
+  - Stretch 6 × 30s.
+  - **Foot rehab** (mixed): 10 toe-curl reps, then 2 × (Heel stretch 30s · Rest 10s).
+  - Sets & reps.
+- **Timeline bar** (24pt, 7 radius, 2pt gaps), segments proportional to time; a rep step counts as ~45s wide:
+  - effort + timed: theme gradient
+  - rest: `PAPER_2`
+  - **counter steps: diagonal stripes** (ink / tint)
+
+  Under it: "**14** steps · **40 min**" · "◷ advances on its own · # waits for 'Done'".
+- **Rows**:
+  - A step row has a kind dot (filled ink = effort, outline = rest), the name (effort steps 800 weight; rest steps soft and 600), a value pill (◷ 30s / # 10 reps, tinted for effort), and ›.
+  - A **repeat group** has a 3pt ink left rule, "REPEAT", a − **× 6** + stepper (2–20), its child rows, and then "+ Timed · + Reps · + Rest" inline.
+- **Add bar:** "+ ◷ Timed", "+ # Reps", "+ Rest", "+ ↻ Repeat". A new repeat holds Effort 60s / Recover 60s × 3.
+- **Step sheet** (tap a row):
+  - name field
+  - **Effort / Rest-easy** switch
+  - **◷ Timer / # Counter** switch
+  - Timer: DurationField in seconds + presets 20s–25m. Counter: presets 5, 8, 10, 12, 15, 20 reps, 3 × 10, 3 × 12.
+  - Delete step
+- **Mixed steps are allowed anywhere** (the user's case: 10 reps, then 2 × 30s). In Now playing, timed steps auto-advance and **counter steps wait for "Done"** (the ring pauses on the step, and the skip control becomes "Done").
+- **Session-line summary:**
+  - all timed: "{times} × {work}/{rest} · {total}"
+  - all counters: "{n} exercises"
+  - mixed: a sequence, "10 Toe curls → 2 × Heel stretch 30s", truncated after two parts with "→ …"
+
+**Storage (fits the existing model with two optional fields):**
+- `Interval.repsTarget: String?`: nil means timed. When set, `IntervalTimerManager` waits for Done instead of counting down.
+- `IntervalList.layoutData: Data?`: JSON of `[IntervalItem]` (Models.swift), so the editor can reopen repeat groups.
+- On save, expand groups into flat `Interval` rows (orderIndex). The timer and Live Activity keep working on the flat list.
+- Both fields are optional with no default migration, so they're CloudKit-safe.
+
+### 17.7 Live preview card ("ON TODAY")
+
+The same card as Today: theme gradient, glyph tile, title (+ IMPORTANT badge if
+critical), a second line, and a play (▶) or tick (✓) button.
+
+Second line = **progress · when it shows up**:
+- **Progress** is real for existing goals. **New goals start at zero:**
+  - "0 of 60 min this week"
+  - "0 of 3–5 this week"
+  - "0 of 7 this week"
+  - "0 of 5 nights this week"
+  - "0 of 8 today"
+  - "Daily at 21:00"
+  - "No target"
+- **When it shows up** is a *future condition*, never a live status. It reads "Shows up when {phrase}", using the first moment, plus "+N" if there are more. Phrases are written per moment (e.g. "you get home", "between meetings on WFH days", "it's a dry evening"). Store a `phrase` on Moment, or fall back to "'{name}' lands". Other cases:
+  - no moment: "Shows up when it fits"
+  - times a day: "Spaced through the day"
+  - set time: "Shows up around {time}"
+  - critical: "Top of Today from {time − 30m}"
+
+### 17.8 Extras
+
+Rows with a tinted icon tile:
+- **Linked goal** ›: "Covers one missed day of {goal}" (`GoalAbsorption`, default 1 day, ≥ 30 min).
+- **Unlocks apps** ›: "{apps} open during {theme} sessions", or "Set per theme · {theme}". Opens the theme's paired apps.
+- **Screen-free** (toggle): "Ranks first during wind-down, runs face-down".
+- **Nudges** (toggle): "One quiet nudge per moment, within your budget". With a distraction lock: "Max 2 a day · lock distractions while one waits".
+- **Mark as important** (toggle, set-time only): "For things that really can't slip — like medication". When on, the Nudges row becomes **Important alerts**: "Time-sensitive at the set time + one follow-up".
+- **Auto-track from Apple Health** (toggle).
+
+### 17.9 Duration input (all duration sheets)
+
+A text field flanked by − / +, with preset chips underneath as suggestions.
+Focusing selects all; it shows a 2pt ink focus ring. While typing it shows
+"= 1h 15m", or in red "Try '35', '1h 15' or '1:30'".
+
+Parsing (minutes fields; second fields in brackets):
+
+| Input | Result |
+|---|---|
+| `35`, `35m`, `35 min` | 35 min [35 min in seconds — a bare number means minutes] |
+| `1h`, `1h 15`, `1 hr 15 min` | 60 / 75 min |
+| `1:30` | 90 min [1:30 = 90 s] |
+| `90s` | 2 min (rounded) [90 s] |
+
+Steps for − / +:
+- minutes: 1 below 10, then 5
+- seconds: 10 below 60, then 30
+- spacing: 15
+- weekly: 10
+
+Clamp each field to its range.
+
+### 17.10 Creation: describe it → editor
+
+"What do you want to do more of?" · "Say it however you'd say it. Momentum sets the
+rhythm — you check it." There's a text field + a sunset **Set up** button, and
+"OR TRY ONE OF THESE" example chips (one per scenario).
+
+The text is parsed **locally** into the editor (no confidence tiers — the "If you
+miss one" line is the confirmation). Examples of the mapping:
+
+| Phrase pattern | Rhythm / session |
+|---|---|
+| "8 times a day", "water", "every 2 hours" | times a day (spacing from "every N h") · tick |
+| "at 9pm", "medication", "pill" | set time, important suggested for medication |
+| "when the weather is good", "when it's sunny" | whenever + adds the "Dry evening" moment |
+| "3 to 5 times a week", "3–5" | sessions/week with stretch |
+| "most nights", "most days" | most days |
+| "every day", "daily" | every day |
+| "routine", "stretches", "intervals", "run/walk" | intervals (+ template) |
+| "after the gym" | adds a moment with `.afterGoalCompleted` |
+| "N minutes a week" / "N times a week" | a week |
+
+The theme is inferred (same keyword table as `GlowTheme.infer`). Anything
+unparsed falls back to "3 times a week, 20 min".
+
+### 17.11 Implementation notes for the existing app
+
+- The current `GoalEditorView` / `GoalEditorViewModel` / `GoalEditorModels` stay for v1. Build **`GoalEditorV2View`** under `Momentum/V2/`, opened from the v2 "+" buttons and from Goal detail → Edit (`ContentView+V2.swift` currently opens the old editor).
+- **Rhythm → target storage:** until `TargetKind` is stored on `Goal`, keep it in the App Group JSON (like Moments), keyed by goal ID. Also write the nearest legacy fields (`unifiedDailyTarget`, `perDayTargets`, `targetPeriod`, `sessionCount`) so v1 screens, widgets and the watch still show something sensible.
+- **Limits:** map "Only at home" to the existing location fields, weekday limits to `dayAvailability`, and time windows to `preferredTimesOfDay` where possible. Otherwise use JSON.
+- **Moments:** use `MomentStore` (add the goal to `includedGoals`, or add to `excludedGoals` for a theme ✕).
+- **Intervals:** `IntervalList` + `Interval`, with the two optional fields from §17.6.
+- **Acceptance:** each scenario artboard is a test case. Creating it in the app must give the same sentence, "If you miss one" text, preview line and session summary.
