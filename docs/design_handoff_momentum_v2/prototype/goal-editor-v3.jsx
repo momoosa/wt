@@ -158,6 +158,16 @@ const GoalEditorV3 = (() => {
   }
 
   // New goals start at zero; existing goals show their real progress (sample data here).
+  // Capacity (README §18): what this goal asks of the week, by state.
+  const OTHER_LOAD = 330, FREE = 370; // demo: other goals ask 5h 30m · ~6h 10m free last week
+  function weeklyAsk(g, state = g.focusState) {
+    if (g.critical || state === 'resting') return 0;
+    const full = { week: g.measure === 'minutes' ? g.weekly : (g.count || 0) * (g.minutes || 0), day: 7 * (g.minutes || 0),
+      mostDays: (g.perWeek || 0) * (g.minutes || 0), count: 0, fixed: 0, whenever: 0 }[g.rhythm] || 0;
+    if (state === 'ticking') return 0; // uses spare moments, commits no time
+    return full;
+  }
+
   function todayProgress(g, isNew) {
     if (isNew) {
       switch (g.rhythm) {
@@ -469,10 +479,24 @@ const GoalEditorV3 = (() => {
   const miniBtn = (th) => ({ width: 28, height: 28, borderRadius: 8, border: 'none', background: th.tint, color: th.ink, fontSize: 16, fontWeight: 800, cursor: 'pointer', fontFamily: FONT });
 
   // ─── editor ───────────────────────────────────────────────────────────
-  function Editor({ initial, onBack, prefilled }) {
-    const [g, setG] = React.useState(() => ({ ...initial }));
+  function Editor({ initial, onBack, prefilled, scrollTo }) {
+    const scrollerRef = React.useRef(null);
+    React.useEffect(() => {
+      if (!scrollTo || !scrollerRef.current) return;
+      const el = [...scrollerRef.current.querySelectorAll('span')].find((x) => x.textContent === scrollTo);
+      if (el) scrollerRef.current.scrollTop = el.getBoundingClientRect().top - scrollerRef.current.getBoundingClientRect().top - 12;
+    }, []);
+    const [g, setG] = React.useState(() => {
+      const x = { ...initial };
+      if (!x.focusState) {
+        const full = weeklyAsk({ ...x, focusState: 'focus' }, 'focus');
+        x.focusState = x.critical ? 'focus' : (prefilled && OTHER_LOAD + full > FREE ? 'ticking' : 'focus');
+      }
+      return x;
+    });
     const [sheet, setSheet] = React.useState(null);
     const [scrolled, setScrolled] = React.useState(false);
+    const [builder, setBuilder] = React.useState(false);
     const th = THEME[g.cat];
     const set = (patch) => setG((x) => ({ ...x, ...patch }));
     const b = behaviour(g);
@@ -498,7 +522,7 @@ const GoalEditorV3 = (() => {
         </div>
 
 
-        <div onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)} style={{ flex: 1, overflowY: 'auto', padding: '4px 16px 200px', position: 'relative' }}>
+        <div ref={scrollerRef} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)} style={{ flex: 1, overflowY: 'auto', padding: '4px 16px 200px', position: 'relative' }}>
           {prefilled && (
             <div style={{ display: 'flex', gap: 8, alignItems: 'center', fontSize: 12.5, color: INK_SOFT, margin: '4px 4px 8px' }}>
               <span style={{ width: 18, height: 18, borderRadius: 9, background: SUNSET, color: '#fff', fontSize: 10, display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>✦</span>
@@ -547,6 +571,7 @@ const GoalEditorV3 = (() => {
                 </Chip>
               ))}
               <Chip dashed onClick={() => setSheet('moments')}>+ Add to a moment</Chip>
+              {window.MomentBuilderApp && <Chip dashed onClick={() => setBuilder(true)}>✦ New moment</Chip>}
             </div>
 
             <div style={{ fontSize: 10, fontWeight: 800, letterSpacing: 1.3, color: INK_SOFT, margin: '12px 0 8px' }}>ONLY…</div>
@@ -579,7 +604,54 @@ const GoalEditorV3 = (() => {
             {g.session === 'intervals' && <IntervalsEditor g={g} th={th} set={set} openStep={(path) => setSheet({ step: path })}/>}
           </Card>
 
-          <Label n="4">Extras</Label>
+          <Label n="4" right={<span style={{ fontSize: 11.5, color: INK_SOFT }}>focus, not a limit</span>}>This week</Label>
+          <Card>
+            {g.critical ? (
+              <div style={{ fontSize: 13, color: INK_SOFT, lineHeight: 1.45 }}><b style={{ color: INK }}>Always on.</b> Important goals sit outside focus and don't count toward your weekly load.</div>
+            ) : (() => {
+              const mine = weeklyAsk(g);
+              const load = OTHER_LOAD + mine;
+              const over = load > FREE;
+              const max = Math.max(load, FREE, OTHER_LOAD + weeklyAsk(g, 'focus')) * 1.08;
+              return (
+                <>
+                  <div style={{ display: 'flex', background: PAPER, borderRadius: 12, padding: 3 }}>
+                    {[['focus', 'Focus'], ['ticking', 'Ticking over'], ['resting', 'Resting']].map(([k, l]) => (
+                      <button key={k} type="button" onClick={() => set({ focusState: k })} style={{
+                        flex: 1, border: 'none', borderRadius: 10, padding: '8px 0', cursor: 'pointer', fontFamily: FONT, fontWeight: 800, fontSize: 12.5,
+                        background: g.focusState === k ? (k === 'focus' ? INK : '#fff') : 'transparent', color: g.focusState === k ? (k === 'focus' ? '#fff' : INK) : INK_SOFT,
+                        boxShadow: g.focusState === k ? '0 1px 2px rgba(0,0,0,0.1)' : 'none',
+                      }}>{l}</button>
+                    ))}
+                  </div>
+                  <div style={{ fontSize: 12.5, color: INK_SOFT, marginTop: 8 }}>
+                    {g.focusState === 'focus' ? 'Catch-up, nudges and first place on Today.' : g.focusState === 'ticking' ? 'Shows up when a spare moment fits — about one session a week, no catch-up or nudges.' : 'Hidden from Today. History kept; bring it back any time.'}
+                  </div>
+                  <div style={{ position: 'relative', height: 10, borderRadius: 5, background: PAPER_2, marginTop: 14 }}>
+                    <div style={{ position: 'absolute', left: 0, top: 0, bottom: 0, width: `${(OTHER_LOAD / max) * 100}%`, background: '#A9B4AE', borderRadius: '5px 0 0 5px' }}/>
+                    <div style={{ position: 'absolute', top: 0, bottom: 0, left: `${(OTHER_LOAD / max) * 100}%`, width: `${(mine / max) * 100}%`, background: over ? BAD : th.ink, borderRadius: '0 5px 5px 0', transition: 'width .3s' }}/>
+                    <div style={{ position: 'absolute', top: -4, bottom: -4, left: `${(FREE / max) * 100}%`, width: 2.5, background: INK, borderRadius: 2 }}/>
+                  </div>
+                  <div style={{ fontSize: 12.5, lineHeight: 1.45, marginTop: 8 }}>
+                    {g.focusState === 'ticking'
+                      ? <>Commits no time — it uses spare moments. Your focus asks <b>{fmtMin(OTHER_LOAD)}</b> of ~{fmtMin(FREE)} free.</>
+                      : g.focusState === 'resting' ? <>Paused — nothing asked of this week.</>
+                      : mine === 0 ? <>Adds no fixed time — your focus asks <b>{fmtMin(OTHER_LOAD)}</b> of ~{fmtMin(FREE)} free.</>
+                      : <>{prefilled ? 'This adds' : 'This asks'} <b style={{ color: over ? BAD : INK }}>{fmtMin(mine)}</b> a week · focus totals <b>{fmtMin(load)}</b> of ~{fmtMin(FREE)} free.</>}
+                  </div>
+                  {over && g.focusState === 'focus' && (
+                    <div style={{ marginTop: 10, padding: 12, borderRadius: 12, background: '#FDF3E3', fontSize: 12.5, lineHeight: 1.45 }}>
+                      That's <b>{fmtMin(load - FREE)}</b> more than last week had.{' '}
+                      <span onClick={() => set({ focusState: 'ticking' })} style={{ fontWeight: 800, textDecoration: 'underline', cursor: 'pointer' }}>Start it ticking over</span>
+                      {' '}or swap something out of focus in Goals.
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </Card>
+
+          <Label n="5">Extras</Label>
           <Card style={{ paddingTop: 4, paddingBottom: 4 }}>
             <Row th={th} icon="⛓" title="Linked goal" sub={g.link || 'A bigger session can cover a missed smaller one'} right={<span style={{ color: INK_DIM }}>›</span>}/>
             <Row th={th} icon="🔑" title="Unlocks apps" sub={g.paired ? `${g.paired} open during ${themeName(g.cat)} sessions` : `Set per theme · ${themeName(g.cat)}`} right={<span style={{ color: INK_DIM }}>›</span>}/>
@@ -603,14 +675,20 @@ const GoalEditorV3 = (() => {
 
         {sheet && (
           <PreviewCtx.Provider value={<Preview g={g} th={th} isNew={!!prefilled}/>}>
-            <Sheets which={sheet} g={g} th={th} set={set} setRhythm={setRhythm} close={() => setSheet(null)}/>
+            <Sheets which={sheet} g={g} th={th} set={set} setRhythm={setRhythm} close={() => setSheet(null)} openBuilder={() => setBuilder(true)}/>
           </PreviewCtx.Provider>
+        )}
+        {builder && window.MomentBuilderApp && (
+          <div style={{ position: 'absolute', inset: 0, zIndex: 80, animation: 'ge-slide .35s cubic-bezier(.2,.9,.3,1) both' }}>
+            <style>{'@keyframes ge-slide { from { transform: translateY(100%) } to { transform: none } }'}</style>
+            {React.createElement(window.MomentBuilderApp, { goalName: g.title, onClose: () => setBuilder(false), onSave: (name) => { set({ moments: [...g.moments, [name, null]] }); setBuilder(false); } })}
+          </div>
         )}
       </div>
     );
   }
 
-  function Sheets({ which, g, th, set, setRhythm, close }) {
+  function Sheets({ which, g, th, set, setRhythm, close, openBuilder }) {
     if (which === 'intervals') return (
       <Sheet title="Intervals" onClose={close}>
         <div style={{ maxHeight: 520, overflowY: 'auto' }}><IntervalsEditor g={g} th={th} set={set} openStep={null}/></div>
@@ -753,7 +831,7 @@ const GoalEditorV3 = (() => {
             </button>
           );
         })}
-        <div style={{ fontSize: 13, fontWeight: 800, color: th.ink, marginTop: 6 }}>+ New moment for {g.title}</div>
+        <div onClick={() => { close(); openBuilder && openBuilder(); }} style={{ fontSize: 13, fontWeight: 800, color: th.ink, marginTop: 6, cursor: 'pointer' }}>+ New moment for {g.title} ✦</div>
       </Sheet>
     );
     if (which === 'limits') return (
@@ -822,12 +900,12 @@ const GoalEditorV3 = (() => {
     );
   }
 
-  function App({ scenario = 'guitar', startInCreate = false }) {
+  function App({ scenario = 'guitar', startInCreate = false, said: saidProp = null, override = null, scrollTo = null }) {
     const [stage, setStage] = React.useState(startInCreate ? 'create' : 'edit');
     const [key, setKey] = React.useState(scenario);
-    const [said, setSaid] = React.useState(null);
+    const [said, setSaid] = React.useState(saidProp);
     if (stage === 'create') return <Create onPick={(k, text) => { setKey(k); setSaid(text); setStage('edit'); }}/>;
-    return <Editor key={key + said} initial={SCENARIOS[key]} prefilled={said} onBack={() => startInCreate && setStage('create')}/>;
+    return <Editor key={key + said} initial={{ ...SCENARIOS[key], ...(override || {}) }} prefilled={said} scrollTo={scrollTo} onBack={() => startInCreate && setStage('create')}/>;
   }
 
   return { App, SCENARIOS, behaviour };

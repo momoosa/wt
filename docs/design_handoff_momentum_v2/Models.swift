@@ -155,6 +155,9 @@ enum FocusKind: String, Codable { case work, personal, sleep, fitness, reading }
 enum MoodBand: String, Codable { case low, ok, high }
 
 /// A condition a moment can test (README §3.2).
+enum ProgressUnit: String, Codable { case minutes, sessions }
+enum ProgressPeriod: String, Codable { case today, week }
+
 enum Condition: Codable, Hashable {
     case place(PlaceID)
     case timeWindow(startMinute: Int, endMinute: Int, days: Set<Weekday>)
@@ -167,6 +170,9 @@ enum Condition: Codable, Hashable {
     case mood(MoodBand)
     case beforeBedtime(minutes: Int)
     case afterGoalCompleted(UUID, withinMinutes: Int)
+    /// Moment builder (README §19.7)
+    case duringGoal(UUID)
+    case afterGoalProgress(UUID, amount: Int, unit: ProgressUnit, period: ProgressPeriod)
 }
 
 /// When goals surface. Triggers live only here.
@@ -264,5 +270,68 @@ struct WeekProgress {
         case .daily, .countPerDay, .opportunistic, .fixedTime:
             return false // judged per day, never "catch up"
         }
+    }
+}
+
+// MARK: - Focus & capacity (README §18)
+
+enum FocusState: String, Codable, CaseIterable {
+    case focus          // catch-up, nudges, ranking priority; commits its weekly target
+    case tickingOver    // offered when a moment fits; ≈1 session/week; commits no time
+    case resting        // hidden from Today, excluded from totals; history kept
+    case alwaysOn       // critical goals — outside focus and capacity
+}
+
+struct FocusCandidate {
+    var goalID: UUID
+    var weeklyTargetMinutes: Int   // 0 for count / fixed / opportunistic
+    var isImportant: Bool
+    var isCritical: Bool
+    var isOpportunistic: Bool
+    var isBehind: Bool
+    var daysSinceLastSession: Int
+}
+
+enum FocusPlanner {
+    /// Committed minutes for a goal in a state (only focus commits time).
+    static func ask(_ c: FocusCandidate, _ state: FocusState) -> Int {
+        (state == .focus && !c.isCritical) ? c.weeklyTargetMinutes : 0
+    }
+
+    static func load(_ candidates: [FocusCandidate], _ states: [UUID: FocusState]) -> Int {
+        candidates.reduce(0) { $0 + ask($1, states[$1.goalID] ?? .tickingOver) }
+    }
+
+    /// Triage / review suggestion (README §18.3). Deterministic.
+    static func suggest(_ candidates: [FocusCandidate], freeMinutes: Int,
+                        maxFocus: Int = 4, fillRatio: Double = 0.8, restAfterDays: Int = 21) -> [UUID: FocusState] {
+        var states: [UUID: FocusState] = [:]
+        for c in candidates {
+            states[c.goalID] = c.isCritical ? .alwaysOn
+                : (c.daysSinceLastSession >= restAfterDays ? .resting : .tickingOver)
+        }
+        let scored = candidates
+            .filter { states[$0.goalID] == .tickingOver && !$0.isOpportunistic }
+            .map { c -> (FocusCandidate, Double) in
+                let score = (c.isImportant ? 5 : 0) + (c.isBehind ? 1.5 : 0) + Double(min(c.daysSinceLastSession, 14)) / 14
+                return (c, score)
+            }
+            .sorted { $0.1 > $1.1 }
+        var load = 0, count = 0
+        for (c, _) in scored where count < maxFocus {
+            guard Double(load + c.weeklyTargetMinutes) <= Double(freeMinutes) * fillRatio else { continue }
+            states[c.goalID] = .focus
+            load += c.weeklyTargetMinutes
+            count += 1
+        }
+        return states
+    }
+
+    /// Today shows at most this many Catch up badges (most behind focus goals).
+    static let maxCatchUpBadges = 2
+
+    /// "Rest it?" insight window (README §18.5).
+    static func suggestsRest(_ c: FocusCandidate, state: FocusState) -> Bool {
+        state == .tickingOver && !c.isCritical && (14..<21).contains(c.daysSinceLastSession)
     }
 }

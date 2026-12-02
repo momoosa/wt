@@ -55,6 +55,8 @@ A one-time **migration** (`MomentStore.migrateIfNeeded`) turns each smart `GoalT
 - **DeviceActivity monitor extension.** The source and steps are in `MomentumDeviceActivityMonitor/README.md`. It's needed to enforce wind-down, and to re-lock paired apps after a pause, while the app is closed.
 - **Place signal.** Place conditions stay false until region monitoring feeds `MomentContext.place`. Weather, calendar, mood, bedtime and chained goals are live; Focus and rings aren't yet.
 - **Goal editor v2.** Now designed: README §17 and `prototype/Goal Editor v2.html`. Build `GoalEditorV2View` (rhythm token → `TargetKind`, "If you miss one" line, moments + limits, intervals with mixed timer/counter steps and repeat groups). It needs `Interval.repsTarget` and `IntervalList.layoutData` (§17.6) and a stored `TargetKind`.
+- **Focus & capacity.** Designed in README §18 and `prototype/Focus & Capacity.html`. It adds Focus / Ticking over / Resting states, the capacity meter (focus load vs free time last week), triage when load ≫ free, the review focus step with "Rest it?", max 2 Catch up on Today, and the editor's "This week" section. Put `FocusPlanner` in MomentumKit with tests, and store the state in App Group JSON.
+- **Moment builder.** Designed in README §19 and `prototype/Moment Builder.html`. It replaces the Form in `MomentEditorView.swift` (keep the Form as an "Edit as list" fallback) with a living scene, stickers, a sentence of tokens, an auto name and the "how often" check. It needs the new `MomentCondition` cases `duringGoal` and `afterGoalProgress`.
 - **Widgets / Live Activities v2, full dark mode, mini player.** These aren't designed yet (README §13).
 - **Paywall v2.** Not wired: the existing `SubscriptionManager` / RevenueCat flow is unchanged.
 

@@ -29,6 +29,12 @@
 - **§17 Goal editor** — sentence builder with a rhythm token, an "If you miss
   one" line, moments + limits, and an intervals editor (mixed timer / counter
   steps, repeat groups). Supersedes `Goal Editors.html`.
+- **§19 Moment builder** — the whimsical, full-screen moment editor: a living
+  scene, tap-to-add stickers, a sentence of tokens, auto name and a
+  "how often" gut check. Replaces the plain form in §13.
+- **§18 Focus & capacity** — how 20 goals stay manageable: Focus / Ticking over /
+  Resting states, a capacity meter (not a cap), a weekly focus pick, rest
+  suggestions, max 2 Catch up badges.
 - **§16 Scenarios** are the acceptance tests: eleven real goals the model,
   ranking and notifications must handle (quotas, either/or slots, counts,
   chained goals, critical fixed times…).
@@ -598,7 +604,7 @@ keep state changes as cross-fades.
 ## 13. Not designed yet — stop and ask
 
 - ~~Goal create / edit~~ — **now designed, see §17.**
-- **Moment editor** incl. theme membership + exclusions.
+- ~~Moment editor~~ — **now designed, see §19.**
 - **Theme settings** screen (colour, icon, paired apps) beyond Paired Apps page.
 - **Recap banner** on Today; **Notifications settings** screen (§7).
 - **Mini player / minimised session** inside the app.
@@ -636,6 +642,8 @@ Main design (in the design project): `Momentum.html` (section "main"),
 `today-moment.jsx`, `session-v2.jsx`, `onboarding-alt.jsx`, `glow-kit.jsx`,
 `goals-data.js`, `planner-sheet.jsx`, `design-canvas.jsx` (scaffolding).
 Goal editor: `Goal Editor v2.html` + `goal-editor-v3.jsx` (§17).
+Many goals: `Focus & Capacity.html` + `focus-capacity.jsx` (§18).
+Moments: `Moment Builder.html` + `moment-builder.jsx` (§19).
 Feature pages: `Meditation Moments.html`, `Paired Apps.html`, `Wind Down.html`,
 `Scenarios.html`, `Glow Design System.html`, `App Icon.html`,
 `Widgets & Live Activities.html` (pre-v2, reference only).
@@ -901,3 +909,248 @@ unparsed falls back to "3 times a week, 20 min".
 - **Moments:** use `MomentStore` (add the goal to `includedGoals`, or add to `excludedGoals` for a theme ✕).
 - **Intervals:** `IntervalList` + `Interval`, with the two optional fields from §17.6.
 - **Acceptance:** each scenario artboard is a test case. Creating it in the app must give the same sentence, "If you miss one" text, preview line and session summary.
+
+---
+
+## 18. Focus & capacity — managing many goals
+
+**Prototype:** `Focus & Capacity.html` (+ `focus-capacity.jsx`). Sample data: 20
+goals asking for ~18h a week against ~6h free. Artboards:
+- the model card
+- **Triage** (interactive)
+- **Goals tab** grouped by state (interactive)
+- **Sunday review · focus step** (interactive)
+- **Today before / after**
+- **Goal editor "This week"** section: new goal over capacity, the same switched to Focus, and an important goal
+
+**Principle:** a soft focus set, sized by the real week. There's no hard cap.
+Twenty goals all asking for attention make "Catch up" meaningless and turn
+Today into a debt list.
+
+### 18.1 Goal states
+
+| State | Gets | Progress copy | Commits time? |
+|---|---|---|---|
+| **Focus** (≈3–5) | Catch up, nudges (within budget), ranking priority, "behind" judgement | "30 of 90 min" + bar | Yes — its full weekly target |
+| **Ticking over** (default for the rest) | Offered on Today when a moment fits; ≈ 1 session a week expectation | Neutral: "40 min this week" / "Last: 9d ago" / "Ticking over · fits now" | **No** — uses spare moments |
+| **Resting** | Hidden from Today, excluded from stats totals and insights; history kept | "Paused · last 31d ago" | No |
+| **Always on** | Critical goals (`fixedTime(critical: true)`, §3.4) sit outside focus | "Daily at 21:00" | No (never counted) |
+
+Ticking-over goals **never** show Catch up, **never** nudge, and never count as
+missed. Opportunistic goals are ticking over by nature.
+
+### 18.2 Capacity meter (component)
+
+- "Your focus asks for **{load}** a week". The value is green when it fits, red when it's over. In triage before a focus exists, it reads "Your goals ask for…".
+- **Bar:** filled to `load` and scaled to `max(load, free) × 1.1`. Green, turning into a red overrun past the `free` marker (a 2.5pt ink tick).
+- **Caption:** "{x} spare for ticking over" or "{x} more than you had" · "▏~{free} free last week".
+- **load** = Σ weekly target (minutes) of Focus goals. Count-per-day, set-time and opportunistic goals add 0.
+- **free** = free time last week inside enabled moments, from EventKit gaps between 06:00–22:00. Use a 4-week median once there's history. Without calendar access, use the sum of moment windows, and label it "~{free} in your moments".
+
+### 18.3 Triage (once, and from Goals any time)
+
+**Triggered when** load-if-all-focus > 1.5 × free **and** there are ≥ 8 active goals, on the first v2 launch or after adding goals. It's also reachable from the Goals tab (meter → "Rebalance").
+
+1. "**{n} goals. {k} are behind.**" · "That's not a willpower problem. Together they ask for more time than your week had." + the meter (all focus) + a legend of the three states. Buttons: **Suggest a focus** (sunset) / Not now.
+2. "**This week's focus**":
+   - The live meter at the top.
+   - Groups Always on · Focus · Ticking over · Resting. Each row shows the goal and a one-line reason, with a state pill; tap the pill to cycle Focus → Ticking over → Resting.
+   - An amber note "more than 5 rarely sticks" when Focus > 5.
+   - CTA "Use this focus · {n} goals".
+3. "**A week that fits.**" · "{n} focus goals lead Today. {m} tick over when a moment fits. {r} are resting — nothing lost." + meter + "Focus rotates in the Sunday review…". CTA **Go to Today**.
+
+**Suggestion algorithm** (deterministic; MomentumKit `FocusPlanner`):
+- critical → Always on
+- `daysSinceLastSession ≥ 21` → Resting
+- score the rest: `5·important + 1.5·behind + min(daysSinceLast, 14)/14`
+- take the highest scores while `count < 4` and `load + target ≤ 0.8 × free` (skipping goals that don't fit)
+- everything else → Ticking over
+
+Reasons shown:
+- "You marked it important"
+- "Furthest behind"
+- "No turn for {n} days"
+- "No session in {n} days" (resting)
+- "About 1 session a week, no pressure" (ticking over)
+
+### 18.4 Goals tab (v2)
+
+- The meter card under the Goals | Moments switch.
+- Section cards in order:
+  - **Always on**
+  - **Focus · n** (+ "{load}/wk"): rows with a progress bar and Catch up
+  - **Ticking over · n**
+  - **Resting · n**: collapsed by default, rows at 55% opacity
+- Each row has a state pill ("Focus ▾" is ink-filled; the others are outlined). It opens a sheet with three options, each showing **the resulting weekly load** ("4h/wk", red if it would be over).
+
+### 18.5 Sunday review — focus step
+
+The review becomes three steps: **1 · The week** (existing §6.9 header) → **2 · Next week's focus** → **3 · Targets** (Lower / Keep / Raise, only for focus goals).
+
+Step 2:
+- Sunset header "SUNDAY REVIEW · STEP 2 OF 3 / Next week's focus / Pick 3–5. Everything else ticks over."
+- Live meter.
+- **Rest suggestions** use the insight pattern (§6.12): "{goal} hasn't had a session in {n} days. Rest it for now?" · "It leaves Today and your numbers. One tap brings it back, history intact." Buttons **Rest it** / **Keep it ticking**. Shown for goals with 14–20 days without a session that aren't in focus.
+- A checklist of candidates: current focus first, then by days since last session. Each row has a checkbox, tile, name, a reason ("Marked important", "0 of 60 min — behind", "No turn for 9 days") and the weekly target.
+- The bottom CTA "Next: targets · {n} in focus", with an amber warning above it when > 5.
+- **Rotation:** the pre-selected set is last week's focus minus any that hit their target 2 weeks running, plus the highest-scoring ticking-over goal.
+
+### 18.6 Today rules
+
+- Ranking: focus goals get a strong boost. Ticking-over goals compete only on moment strength (§11). Resting goals are excluded.
+- **At most 2 "Catch up" badges on Today at once.** Pick the two most behind focus goals; the rest just show progress.
+- Ticking-over rows read "Ticking over · fits now" (or the moment reason), never "behind".
+- The footer counts them: "+ {n} more ticking over · {r} resting".
+
+### 18.7 Goal editor — "This week" section (§17, new section ④; Extras becomes ⑤)
+
+- **Segmented control:** Focus / Ticking over / Resting. Selected Focus is ink-filled.
+- **Descriptions:**
+  - Focus: "Catch-up, nudges and first place on Today."
+  - Ticking over: "Shows up when a spare moment fits — about one session a week, no catch-up or nudges."
+  - Resting: "Hidden from Today. History kept; bring it back any time."
+- **Mini meter:** other focus load (grey), plus this goal (theme ink, or red if over), plus the free-time tick.
+- **Copy:**
+  - "This adds **1h** a week · focus totals **6h 30m** of ~6h 10m free."
+  - Ticking over: "Commits no time — it uses spare moments. Your focus asks **5h 30m** of ~6h 10m free."
+- **Over capacity + Focus:** an amber box: "That's **20 min** more than last week had. *Start it ticking over* or swap something out of focus in Goals."
+- **Default for new goals:** Focus if it fits, otherwise **Ticking over** (the user can override).
+- **Critical goals** show "**Always on.** Important goals sit outside focus and don't count toward your weekly load."
+
+### 18.8 Notifications, stats, insights
+
+- **Nudges:** focus goals only (plus critical goals). The §7 budget is unchanged.
+- **Stats:** totals include focus + ticking over. Resting is excluded. The weekly review compares focus-goal completion.
+- **Insights:** rest suggestions (above). "{goal} hit its target two weeks running — move it to ticking over?" frees a focus slot.
+
+### 18.9 Model
+
+See Models.swift: `FocusState`, `FocusPlanner`. Storage is App Group JSON
+(`goalID → FocusState`, plus `focusChangedAt`) until it moves into SwiftData.
+Add unit tests mirroring §18.3: 20 sample goals → Always on 1, Focus 4 with
+load ≤ 0.8 × free, Resting = goals ≥ 21 days old.
+
+---
+
+## 19. Moment builder
+
+**Prototype:** `Moment Builder.html` (+ `moment-builder.jsx`). It's also wired
+into `Goal Editor v2.html`: tap **✦ New moment** under *When it shows up*.
+
+Artboards:
+- the idea card
+- interactive from scratch
+- time-of-day editing
+- another-goal editing
+- opened from the goal editor
+- six built examples: Sunny mornings at home · After a run at home · While tidying the kitchen · Rainy evenings at home · Between meetings at home when drained · Before bed at home
+
+**Goal:** low friction, delightful. Same language as the onboarding morph (§6.1):
+the world changes as you build, so you can *see* what you're asking for. This
+replaces the plain Form in `MomentEditorView.swift`. Keep that form as an
+accessibility fallback, offered as "Edit as list" in the ⋯ menu.
+
+### 19.1 Entry points
+
+- Goal editor → *When it shows up* → **✦ New moment** chip, or the *Add to a moment* sheet → "+ New moment for {goal} ✦". The builder slides up full-screen with that goal pre-included. On save, the moment's name appears as a chip in the goal editor.
+- Goals → Moments → **+** (empty) or tap a moment (edit).
+
+### 19.2 Layout
+
+1. **Scene** (top ~330pt, full-bleed under the status bar):
+   - ✕ (top-left, on a white 75% disc) and a "NEW MOMENT" / "EDIT MOMENT" pill (top-right).
+   - The status bar turns white on night skies.
+   - The sheet below overlaps the scene by 18pt with 22pt top corners.
+2. **Name**: 25pt, 800 weight, wraps to 2 lines. It's auto-generated (§19.5) and editable; editing shows a "✦ auto" pill to restore the generated name.
+3. **Sentence**: "When [token] and [token] and [token]". Tokens are white pills (ink when selected); tap one to open its editor. A newly added token pops in.
+4. **Gut check** line (§19.6), with a coloured dot.
+5. **Palette / editor tray** (`#EDEDF2`, 20 radius). It shows either the sticker grid or the editor for the selected condition:
+   - **Stickers**: a 4 × 2 grid of slightly rotated tiles (−2…2°) that straighten on press, with an icon and label. Added ones turn ink. Footer: "All stickers must be true at once. Want an 'or'? Make a second moment."
+   - **Editor**: icon, title, "…when {phrase}", **Remove** (red text) and **Done** (ink pill), then the options (§19.4).
+6. **Offers these goals**: chips (✕ to remove) + "+ goals or whole themes" (dashed). Theme membership → "All Chores".
+7. **Save**: sunset button "Save '{name}'" (truncated), disabled as "Add a sticker first". On save, a confetti burst from the scene centre and "✨ Moment saved", then dismiss.
+
+### 19.3 The scene — how each sticker draws
+
+| Sticker | Scene change | Notes |
+|---|---|---|
+| **Time of day** | Sky cross-fades to the daypart palette. The sun slides along a dotted arc (06:00 left → 22:00 right) to the window's midpoint, with a spring overshoot. | Night shows the moon + twinkling stars |
+| **Weather** | Sunny: rotating rays + glow. Dry: drifting white clouds. Rainy: grey sky + slate clouds + falling rain. Cold: frosty tint + snow. Warm: "🌡 22°+" badge. | — |
+| **Where** | A prop pops onto the hill: house (windows glow in the evening/night) · office tower · gym with a dumbbell sign · park trees + path. | — |
+| **Another goal** | A floating card in the theme gradient with the goal glyph. *After*: a ring fills to ~70% plus "20 min today ✓". *During*: a pulsing red "now playing" dot. | Bobs gently |
+| **Calendar** | A mini "TODAY" card. *Gap*: a dashed green slot "20+ min". *After meeting*: a grey block plus "meeting ends ↓". | — |
+| **How I feel** | A speech bubble with a face (drained / okay / great). | Use SF Symbols / Genmoji-free art in the app |
+| **Before bed** | Night sky + moon + a bed with a floating "z z". | Forces the night palette |
+| **Focus mode** | A "☾ Work Focus" badge. | — |
+
+**Sky palettes** (top → bottom):
+- morning `#FFD3B8 → #FDEBDD`
+- midday `#AFD6FF → #E5F1FF`
+- afternoon `#C9DEF7 → #F5EADB`
+- evening `#FFAE8A → #D8A2D8`
+- night `#24285A → #5C4F92`
+- none `#DCE7F4 → #F4F4F7`
+
+Rain overlays `#8C9BB0 → #C3CCD8` at 75%. All transitions are 0.7s; props pop in
+(`scale .3 → 1`, 0.55s, overshoot). **Tap any prop** to open its editor.
+**Reduced motion:** no drift, rain, rotation or bobbing — just state cross-fades.
+
+Build it in SwiftUI as a `ZStack` of layers driven by the condition list, using
+`Canvas` / `TimelineView` for rain and stars and `matchedGeometryEffect`-free
+springs for the sun position. No Lottie needed.
+
+### 19.4 Condition editors
+
+| Sticker | Options | Phrase in the sentence |
+|---|---|---|
+| Where | Home · Work · Gym · Out (uses saved places) | "at home" / "at work" / "at the gym" / "out and about" |
+| Time of day | Daypart tiles (Morning 06–11, Lunchtime 11:30–14, Afternoon 14–17:30, Evening 17:30–21:30, Night 21–23:30) + a **two-handle sky slider** (05:00–24:00, 15-min steps; the track is the day's sky gradient) + Every day / Weekdays / Weekends | "in the morning" (exact daypart) or "07:15–09:30", + " on weekdays" / " at weekends" |
+| Weather | Sunny · Dry · Rainy · Cold · Warm | "it's sunny" … |
+| **Another goal** | Goal chips (theme coloured) + **While I'm doing it** / **After I've done…**. *After* adds an amount stepper + min / sessions + today / this week. | "while I'm tidying the kitchen" · "after 20 min of Morning run today" · "after 3 × Morning run this week" |
+| Calendar | **A free gap** (+ minutes stepper) / **Right after a meeting** (10-min window) | "I have 20+ min free" / "right after a meeting" |
+| How I feel | Drained · Okay · Great (from the session-complete mood) | "I'm drained" … |
+| Before bed | minutes stepper (15–120) | "60 min before bed" |
+| Focus mode | Work · Personal · Reading | "in Work Focus" |
+
+One of each type per moment. Tapping an added sticker opens its editor rather
+than adding a duplicate.
+
+### 19.5 Auto name
+
+Lead with the most distinctive part, then add up to two qualifiers:
+- If there's a time or weather condition, it leads: "{Weather adj} {daypart noun}". Adjectives: Sunny / Dry / Rainy / Chilly / Warm. Nouns: mornings / lunchtimes / afternoons / evenings / nights; "days" when there's weather but no time.
+- Otherwise it leads with another goal ("While tidying the kitchen", "After a run"), then the calendar ("Free gaps", "Between meetings"), then "Before bed", the mood, or Focus.
+- Qualifiers: place ("at home"), another goal, calendar, bedtime, mood ("when drained").
+
+Examples:
+- "Sunny mornings at home"
+- "Rainy evenings at home"
+- "After a run at home"
+- "Between meetings at home when drained"
+- "Before bed at home"
+
+### 19.6 Gut check
+
+"About **N×** last week · next likely **{Day ~HH:MM}**". Computed by **replaying
+the last 7 days of signals** (location visits, weather history, calendar,
+sessions, moods) against the conditions. The prototype fakes it with
+multipliers. Wording:
+- N < 1: amber dot, "Rare — less than once a week. Try fewer stickers."
+- N > 10: blue dot, "Very often — about N× last week. Add a sticker to narrow it."
+- Otherwise: green dot.
+
+With no history yet (a new user), show "Momentum will learn how often this happens."
+
+### 19.7 Model additions
+
+Two new `MomentCondition` cases (MomentumKit `Moment.swift`):
+
+```swift
+case duringGoal(goalID: UUID)                    // while a session of that goal is running
+case afterGoalProgress(goalID: UUID, amount: Int, unit: ProgressUnit /* .minutes | .sessions */, period: ProgressPeriod /* .today | .week */)
+```
+
+- `afterGoalCompleted(goalID:withinMinutes:)` stays, for scenario 8 ("after the gym").
+- `MomentContext` gains `runningGoalID: UUID?` and `progress: [UUID: (minutesToday, sessionsToday, minutesWeek, sessionsWeek)]`.
+- Add tests: "after 20 min of run today" is false at 15 min and true at 20; "while doing kitchen" is true only while that session runs.
+- **During-goal moments** surface as a small "Pair with" suggestion inside Now playing for the running goal ("Spanish podcast fits while you tidy"), not as a nudge.

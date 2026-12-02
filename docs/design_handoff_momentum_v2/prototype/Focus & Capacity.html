@@ -1,0 +1,129 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — Focus &amp; capacity</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <script src="goals-data.js"></script>
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="glow-kit.jsx"></script>
+  <script type="text/babel" src="moment-builder.jsx"></script>
+  <script type="text/babel" src="goal-editor-v3.jsx"></script>
+  <script type="text/babel" src="focus-capacity.jsx"></script>
+  <script type="text/babel" data-presets="react">
+    // Slim iPhone bezel — the directions render their own status bars, so this
+    // just gives them rounded corners + dynamic island + home indicator.
+    function PhoneBezel({ children, width = 390, height = 844, indicatorLight = false, frameColor = '#1a1a1a' }) {
+      return (
+        <div style={{
+          width: width + 14, height: height + 14, padding: 7, boxSizing: 'border-box',
+          borderRadius: 56, background: frameColor, position: 'relative',
+          boxShadow: '0 1px 1px rgba(255,255,255,0.4) inset, 0 -1px 1px rgba(0,0,0,0.4) inset, 0 24px 64px rgba(30,20,15,0.18)',
+        }}>
+          <div style={{
+            width: '100%', height: '100%', borderRadius: 48, overflow: 'hidden',
+            position: 'relative', background: '#000',
+          }}>
+            {children}
+            {/* Dynamic island */}
+            <div style={{
+              position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)',
+              width: 122, height: 36, borderRadius: 22, background: '#000', zIndex: 200,
+              pointerEvents: 'none',
+            }}/>
+            {/* Home indicator */}
+            <div style={{
+              position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
+              width: 134, height: 5, borderRadius: 100, zIndex: 200, pointerEvents: 'none',
+              background: indicatorLight ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.28)',
+            }}/>
+          </div>
+        </div>
+      );
+    }
+
+    const PHONE_W = 390, PHONE_H = 844;
+    const ART_W = PHONE_W + 14, ART_H = PHONE_H + 14;
+
+    const FC = window.FOCUS_CAPACITY;
+
+    function Why() {
+      const { INK, INK_SOFT } = window.GLOW_KIT;
+      const rows = [
+        ['Focus', '≈3–5 goals', 'Catch-up, nudges, ranking priority and the “behind” judgement. Chosen weekly.'],
+        ['Ticking over', 'the rest', 'Still active and offered when a moment fits. Expectation ≈ 1 session a week, neutral progress, no catch-up, no nudges.'],
+        ['Resting', 'stale ones', 'Paused, hidden from Today and your numbers. History kept; one tap brings it back.'],
+        ['Always on', 'important', 'Critical goals (medication) sit outside focus and capacity entirely.'],
+      ];
+      const rules = [
+        'Capacity, not a cap: the meter compares what goals ask for against free time you actually had (calendar + moments, last week).',
+        'Focus is picked in the Sunday review and rotates, so everything gets a turn over a month.',
+        'Never more than 2 Catch up badges on Today at once.',
+        'Goals untouched for 14+ days get a “Rest it?” insight; 21+ days are suggested as resting in triage.',
+        'Adding a goal while over capacity: the editor says what it adds and suggests Ticking over — your call.',
+        'Triage runs once when load ≫ free time (e.g. 20 goals), and is reachable from Goals any time.',
+      ];
+      return (
+        <div style={{ width: 780, padding: 36, background: '#fff', borderRadius: 28, fontFamily: 'Inter Tight, sans-serif', color: INK, boxSizing: 'border-box' }}>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1.4, color: INK_SOFT }}>MANAGING MANY GOALS</div>
+          <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: -0.8, margin: '6px 0 10px' }}>A soft focus set, sized by your real week.</div>
+          <div style={{ fontSize: 15, color: INK_SOFT, lineHeight: 1.5, marginBottom: 18 }}>
+            20 goals aren't the problem — 20 goals all asking for attention are. When 12 show Catch up, the badge means nothing and Today reads as a debt list.
+          </div>
+          {rows.map(([a, b, c]) => (
+            <div key={a} style={{ display: 'grid', gridTemplateColumns: '140px 110px 1fr', gap: 14, padding: '11px 0', borderTop: '1px solid rgba(28,28,30,0.08)', fontSize: 13.5, lineHeight: 1.45 }}>
+              <b>{a}</b><span style={{ color: INK_SOFT, fontWeight: 700 }}>{b}</span><span style={{ color: INK_SOFT }}>{c}</span>
+            </div>
+          ))}
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1.4, color: INK_SOFT, margin: '20px 0 8px' }}>RULES</div>
+          {rules.map((r) => <div key={r} style={{ fontSize: 13.5, lineHeight: 1.5, color: INK, padding: '3px 0' }}>· {r}</div>)}
+        </div>
+      );
+    }
+
+    const P = ({ children }) => <PhoneBezel width={PHONE_W} height={PHONE_H}>{children}</PhoneBezel>;
+
+    function App() {
+      return (
+        <DesignCanvas minScale={0.15} maxScale={2}>
+          <DCSection id="why" title="Focus & capacity — managing many goals"
+            subtitle="Three goal states, a capacity meter instead of a cap, a weekly focus pick, rest suggestions and a catch-up limit. Sample: 20 goals asking for ~14h a week against ~6h free.">
+            <DCArtboard id="why-card" label="The model" width={780} height={820}><Why/></DCArtboard>
+          </DCSection>
+          <DCSection id="flows" title="Screens"
+            subtitle="All interactive. Triage: tap ‘Suggest a focus’, then tap any state label to move a goal — the meter updates live. Goals tab: tap a label to move a goal; Resting is collapsed. Review: tick focus goals, rest the stale one.">
+            <DCArtboard id="triage" label="Triage — first run with 20 goals (interactive)" width={ART_W} height={ART_H}><P><FC.TriageApp/></P></DCArtboard>
+            <DCArtboard id="goals" label="Goals tab — grouped by state, capacity meter (interactive)" width={ART_W} height={ART_H}><P><FC.GoalsTabApp/></P></DCArtboard>
+            <DCArtboard id="review" label="Sunday review · step 2 — next week's focus + ‘Rest it?’ (interactive)" width={ART_W} height={ART_H}><P><FC.ReviewFocusApp/></P></DCArtboard>
+          </DCSection>
+          <DCSection id="today" title="Today — before and after"
+            subtitle="Same 20 goals. Before: everything competes and 11 show Catch up. After: focus goals lead, max 2 Catch up, ticking-over goals read neutrally, resting goals are gone.">
+            <DCArtboard id="before" label="Before — everything at once" width={ART_W} height={ART_H}><P><FC.TodayList mode="before"/></P></DCArtboard>
+            <DCArtboard id="after" label="After — with a focus" width={ART_W} height={ART_H}><P><FC.TodayList mode="after"/></P></DCArtboard>
+          </DCSection>
+          <DCSection id="editor" title="Goal editor — This week"
+            subtitle="New section in the goal editor (README §17/§18). For a new goal while over capacity it defaults to Ticking over and says what it adds; choosing Focus shows the overrun and a one-tap way back.">
+            <DCArtboard id="ed-new" label="New goal while over capacity — defaults to Ticking over" width={ART_W} height={ART_H}><P><GoalEditorV3App scenario="guitar" said="Guitar practice, an hour a week" scrollTo="This week"/></P></DCArtboard>
+            <DCArtboard id="ed-focus" label="…switched to Focus — shows the overrun" width={ART_W} height={ART_H}><P><GoalEditorV3App scenario="guitar" said="Guitar practice, an hour a week" override={{ focusState: 'focus' }} scrollTo="This week"/></P></DCArtboard>
+            <DCArtboard id="ed-crit" label="Important goal — always on, outside capacity" width={ART_W} height={ART_H}><P><GoalEditorV3App scenario="s9" scrollTo="This week"/></P></DCArtboard>
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>
