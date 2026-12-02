@@ -681,7 +681,7 @@ const GoalEditorV3 = (() => {
         {builder && window.MomentBuilderApp && (
           <div style={{ position: 'absolute', inset: 0, zIndex: 80, animation: 'ge-slide .35s cubic-bezier(.2,.9,.3,1) both' }}>
             <style>{'@keyframes ge-slide { from { transform: translateY(100%) } to { transform: none } }'}</style>
-            {React.createElement(window.MomentBuilderApp, { goalName: g.title, onClose: () => setBuilder(false), onSave: (name) => { set({ moments: [...g.moments, [name, null]] }); setBuilder(false); } })}
+            {React.createElement(window.MomentBuilderApp, { goalName: g.title, cat: g.cat, onClose: () => setBuilder(false), onSave: (name, opts) => { setG((x) => ({ ...x, moments: [...x.moments, [name, null]] })); if (!(opts && opts.keepOpen)) setBuilder(false); } })}
           </div>
         )}
       </div>

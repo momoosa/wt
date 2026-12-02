@@ -61,7 +61,8 @@
       const rows = [
         ['Scene', 'Every sticker changes a little world: a house drops in, the sun slides along its arc to the time you pick, rain falls, another goal floats in with its ring filling, a calendar gap opens, the moon comes out before bed.'],
         ['Stickers', 'Eight tap-to-add conditions — Where, Time of day, Weather, Another goal, Calendar, How I feel, Before bed, Focus mode. Tapping one pops it into the scene and the sentence and opens its options.'],
-        ['Sentence', '“When I’m at home and it’s sunny and in the morning.” Each phrase is a token; tap it (or its prop in the scene) to tweak. All tokens are AND; an “or” is a second moment.'],
+        ['Sentence', '“When it’s sunny and in the morning and at home.” Tokens use the goal editor’s sentence-builder style (theme tint, 22pt). Tap a token — or its prop in the scene — to tweak.'],
+        ['Or', 'Within a sticker: tap several options — “in the morning or evening”, “at home or the gym”, “sunny or dry”. Across stickers it stays AND; “+ Or another way…” saves this moment and starts a second one for the same goals.'],
         ['Another goal', 'Two new conditions: “while I’m doing X” (pair a goal with one already running) and “after I’ve done N min / N sessions of X today / this week”.'],
         ['Auto name', '“Sunny mornings at home”, “Rainy evenings at home”, “Moments after a run”. Editable; ✦ auto restores it.'],
         ['Gut check', '“About 4× last week · next likely Sat ~08:40” — replayed from last week’s signals. Rare (<1×/week) or very common (>10×) moments get a nudge to loosen or narrow.'],
@@ -84,6 +85,7 @@
 
     const P = ({ children }) => <PhoneBezel width={PHONE_W} height={PHONE_H}>{children}</PhoneBezel>;
     const EX = [
+      ['meditateOr', 'OR in a sticker — mornings or evenings at home'], ['homeOrGym', 'OR in two stickers — home or gym, sunny or dry'],
       ['sunnyHome', 'Sunny mornings at home'], ['afterRun', 'After 20 min of a run, at home'], ['whileKitchen', 'While tidying the kitchen'],
       ['rainyEvening', 'Rainy evenings at home'], ['wfh', 'Between meetings, when drained'], ['bedtime', 'Before bed, at home'],
     ];
@@ -92,8 +94,8 @@
       return (
         <DesignCanvas minScale={0.15} maxScale={2}>
           <DCSection id="why" title="Moment builder" subtitle="A delightful, low-friction editor for moments — in the spirit of the onboarding morph.">
-            <DCArtboard id="why-card" label="The idea" width={780} height={760}><Why/></DCArtboard>
-            <DCArtboard id="empty" label="Interactive — start from scratch (for Walk). Tap stickers, tweak tokens, save." width={ART_W} height={ART_H}><P><MomentBuilderApp preset="empty" goalName="Walk"/></P></DCArtboard>
+            <DCArtboard id="why-card" label="The idea" width={780} height={860}><Why/></DCArtboard>
+            <DCArtboard id="empty" label="Interactive — start from scratch (for Walk). Tap stickers, tweak tokens, save." width={ART_W} height={ART_H}><P><MomentBuilderApp preset="empty" goalName="Walk" cat="move"/></P></DCArtboard>
             <DCArtboard id="time" label="Time of day — presets + drag the sky slider" width={ART_W} height={ART_H}><P><MomentBuilderApp preset="sunnyHome" startEditing="time"/></P></DCArtboard>
             <DCArtboard id="goal" label="Another goal — while doing it, or after N min / sessions" width={ART_W} height={ART_H}><P><MomentBuilderApp preset="afterRun" startEditing="goal"/></P></DCArtboard>
             <DCArtboard id="from-editor" label="From the goal editor — tap ‘✦ New moment’ under When it shows up" width={ART_W} height={ART_H}><P><GoalEditorV3App scenario="s5" scrollTo="When it shows up"/></P></DCArtboard>

@@ -57,17 +57,50 @@ const MomentBuilder = (() => {
     calendar: { mode: 'gap', min: 20 }, mood: { v: 'low' }, bedtime: { min: 60 }, focus: { v: 'work' },
   };
 
+  // ─── "or" within a sticker ─────────────────────────────────────────────
+  // Multi-select stickers (place, weather, time, mood, focus) keep a primary value
+  // plus alternatives: { v, alts: [] } / { start, end, extra: [{start, end}] }.
+  // Across stickers it's always AND — an "or" between stickers is a second moment.
+  const vals = (c) => [c.v, ...(c.alts || [])];
+  function toggleVal(c, k) {
+    const vs = vals(c);
+    if (vs.includes(k)) {
+      if (vs.length === 1) return c;
+      const n = vs.filter((x) => x !== k);
+      return { ...c, v: n[0], alts: n.slice(1) };
+    }
+    return { ...c, alts: [...(c.alts || []), k] };
+  }
+  const windows = (c) => [{ start: c.start, end: c.end }, ...(c.extra || [])];
+  function toggleWindow(c, s, e) {
+    const ws = windows(c);
+    const i = ws.findIndex((w) => w.start === s && w.end === e);
+    if (i >= 0) {
+      if (ws.length === 1) return c;
+      const n = ws.filter((_, j) => j !== i);
+      return { ...c, start: n[0].start, end: n[0].end, extra: n.slice(1) };
+    }
+    return { ...c, extra: [...(c.extra || []), { start: s, end: e }] };
+  }
+  const MULTI = ['place', 'weather', 'time', 'mood', 'focus'];
+  const WEATHER_WORD = { sun: 'sunny', dry: 'dry', rain: 'raining', cold: 'cold', warm: 'warm' };
+  const MOOD_WORD = { low: 'drained', ok: 'okay', high: 'feeling great' };
+  const FOCUS_WORD = { work: 'Work', personal: 'Personal', reading: 'Reading' };
+
   // ─── words ─────────────────────────────────────────────────────────────
   function phrase(c) {
     switch (c.type) {
-      case 'place': return PLACES[c.v];
+      case 'place': return vals(c).map((v, i) => (i === 0 ? PLACES[v] : PLACES[v].replace(/^at /, ''))).join(' or ');
       case 'time': {
-        const [, label, s, e] = daypartOf(c.start, c.end);
-        const exact = c.start === s && c.end === e;
+        const ws = windows(c);
+        const exact = ws.every((w) => { const [, , s, e] = daypartOf(w.start, w.end); return w.start === s && w.end === e; });
         const days = c.days === 'weekdays' ? ' on weekdays' : c.days === 'weekends' ? ' at weekends' : '';
-        return (exact ? `in the ${label.toLowerCase()}` : `${hhmm(c.start)}–${hhmm(c.end)}`) + days;
+        const core = exact
+          ? `in the ${ws.map((w) => daypartOf(w.start, w.end)[1].toLowerCase()).join(' or ')}`
+          : ws.map((w) => `${hhmm(w.start)}–${hhmm(w.end)}`).join(' or ');
+        return core + days;
       }
-      case 'weather': return WEATHER[c.v];
+      case 'weather': return `it's ${vals(c).map((v) => WEATHER_WORD[v]).join(' or ')}`;
       case 'goal': {
         const g = goalById(c.goal);
         if (c.mode === 'during') return `while I'm ${g.ing}`;
@@ -75,9 +108,9 @@ const MomentBuilder = (() => {
         return `after ${amt} ${c.period === 'week' ? 'this week' : 'today'}`;
       }
       case 'calendar': return c.mode === 'gap' ? `I have ${c.min}+ min free` : 'right after a meeting';
-      case 'mood': return MOODS[c.v];
+      case 'mood': return `I'm ${vals(c).map((v) => MOOD_WORD[v]).join(' or ')}`;
       case 'bedtime': return `${c.min} min before bed`;
-      case 'focus': return FOCI[c.v];
+      case 'focus': return `in ${vals(c).map((v) => FOCUS_WORD[v]).join(' or ')} Focus`;
       default: return '';
     }
   }
@@ -87,10 +120,11 @@ const MomentBuilder = (() => {
     const find = (t) => conds.find((c) => c.type === t);
     const w = find('weather'), t = find('time'), p = find('place'), g = find('goal'), cal = find('calendar'),
       m = find('mood'), b = find('bedtime'), f = find('focus');
-    const noun = t ? { morning: 'mornings', midday: 'lunchtimes', afternoon: 'afternoons', evening: 'evenings', night: 'nights' }[daypartOf(t.start, t.end)[0]] : null;
+    const NOUNS = { morning: 'mornings', midday: 'lunchtimes', afternoon: 'afternoons', evening: 'evenings', night: 'nights' };
+    const noun = t ? windows(t).map((x) => NOUNS[daypartOf(x.start, x.end)[0]]).filter((v, i, a) => a.indexOf(v) === i).join(' & ') : null;
     // Lead with the most distinctive part, then add at most two qualifiers.
     let lead;
-    if (noun || w) lead = `${w ? WEATHER_ADJ[w.v] + ' ' : ''}${noun || 'days'}`;
+    if (noun || w) lead = `${w ? vals(w).map((v, i) => (i ? WEATHER_ADJ[v].toLowerCase() : WEATHER_ADJ[v])).join(' or ') + ' ' : ''}${noun || 'days'}`;
     else if (g) lead = g.mode === 'during' ? `While ${goalById(g.goal).ing}` : `After ${goalById(g.goal).short}`;
     else if (cal) lead = cal.mode === 'gap' ? 'Free gaps' : 'Between meetings';
     else if (b) lead = 'Before bed';
@@ -98,7 +132,7 @@ const MomentBuilder = (() => {
     else if (f) lead = `${f.v === 'work' ? 'Work' : f.v === 'personal' ? 'Personal' : 'Reading'} Focus time`;
     else lead = 'Moments';
     const quals = [];
-    if (p) quals.push(PLACES[p.v]);
+    if (p) quals.push(vals(p).length > 1 ? `at ${vals(p).map((v) => PLACES[v].replace(/^at (the )?/, '')).join(' or ')}` : PLACES[p.v]);
     if (g && (noun || w)) quals.push(g.mode === 'during' ? `while ${goalById(g.goal).ing}` : `after ${goalById(g.goal).short}`);
     if (cal && !lead.startsWith('Free') && !lead.startsWith('Between')) quals.push(cal.mode === 'gap' ? 'with time to spare' : 'between meetings');
     if (b && lead !== 'Before bed') quals.push('before bed');
@@ -112,14 +146,15 @@ const MomentBuilder = (() => {
     if (!conds.length) return null;
     let f = 14;
     for (const c of conds) {
-      if (c.type === 'place') f *= { home: 0.65, work: 0.4, gym: 0.15, out: 0.35 }[c.v];
-      if (c.type === 'time') f *= Math.min(1, ((c.end - c.start) / 960) * 1.7) * (c.days === 'every' ? 1 : c.days === 'weekdays' ? 0.72 : 0.3);
-      if (c.type === 'weather') f *= { sun: 0.4, dry: 0.7, rain: 0.3, cold: 0.35, warm: 0.4 }[c.v];
+      const sum = (map) => Math.min(1, vals(c).reduce((a, v) => a + map[v], 0));
+      if (c.type === 'place') f *= sum({ home: 0.65, work: 0.4, gym: 0.15, out: 0.35 });
+      if (c.type === 'time') f *= Math.min(1, (windows(c).reduce((a, w) => a + w.end - w.start, 0) / 960) * 1.7) * (c.days === 'every' ? 1 : c.days === 'weekdays' ? 0.72 : 0.3);
+      if (c.type === 'weather') f *= sum({ sun: 0.4, dry: 0.7, rain: 0.3, cold: 0.35, warm: 0.4 });
       if (c.type === 'goal') f *= c.mode === 'during' ? 0.3 : (c.period === 'week' ? 0.45 : 0.35);
       if (c.type === 'calendar') f *= c.mode === 'gap' ? Math.max(0.2, 0.85 - c.min / 100) : 0.5;
-      if (c.type === 'mood') f *= 0.3;
+      if (c.type === 'mood') f *= Math.min(1, 0.3 * vals(c).length);
       if (c.type === 'bedtime') f *= 0.9;
-      if (c.type === 'focus') f *= 0.5;
+      if (c.type === 'focus') f *= Math.min(1, 0.5 * vals(c).length);
     }
     const n = Math.round(f);
     const t = conds.find((c) => c.type === 'time');
@@ -174,6 +209,11 @@ const MomentBuilder = (() => {
             </div>
           )}
         </div>
+        {t && (t.extra || []).map((x, i) => {
+          const kk = Math.min(Math.max(((x.start + x.end) / 2 - 360) / 960, 0), 1);
+          return <div key={'ghost' + i} style={{ position: 'absolute', left: 40 + kk * 310 - 18, top: 190 - Math.sin(Math.PI * kk) * 130 - 18, width: 36, height: 36, borderRadius: 18,
+            background: 'radial-gradient(circle at 35% 35%, #FFF3B0, #FFC85A 60%, #FFA94D)', opacity: 0.45, animation: 'mb-pop .55s cubic-bezier(.3,1.6,.5,1) both' }}/>;
+        })}
         {t && (
           <svg width="390" height="220" style={{ position: 'absolute', left: 0, top: 0, pointerEvents: 'none' }}>
             <path d="M40 190 Q195 -70 350 190" fill="none" stroke="rgba(255,255,255,0.55)" strokeWidth="1.5" strokeDasharray="3 6"/>
@@ -200,7 +240,16 @@ const MomentBuilder = (() => {
         </svg>
 
         {/* place */}
-        {p && <Pop key={'p' + p.v} onClick={() => onTap('place')} style={{ left: 150, bottom: 52 }}><PlaceProp v={p.v} lit={night || part === 'evening'}/></Pop>}
+        {p && <Pop key={'p' + p.v} onClick={() => onTap('place')} style={{ left: (p.alts || []).length ? 104 : 150, bottom: 52 }}><PlaceProp v={p.v} lit={night || part === 'evening'}/></Pop>}
+        {p && (p.alts || []).slice(0, 1).map((v) => (
+          <Pop key={'p2' + v} onClick={() => onTap('place')} style={{ left: 214, bottom: 58, transform: 'scale(.78)', transformOrigin: 'bottom left' }}>
+            <div style={{ position: 'relative' }}>
+              <PlaceProp v={v} lit={night || part === 'evening'}/>
+              <span style={{ position: 'absolute', left: -14, top: 18, background: '#fff', borderRadius: 999, padding: '2px 7px', fontSize: 11, fontWeight: 800, color: INK }}>or</span>
+            </div>
+          </Pop>
+        ))}
+        {w && (w.alts || []).length > 0 && <Pop key={'wo' + w.alts.join()} onClick={() => onTap('weather')} style={{ right: 20, top: 104 }}><Badge>or {w.alts.map((v) => WEATHER_WORD[v]).join(' / ')}</Badge></Pop>}
 
         {/* another goal */}
         {g && (
@@ -404,14 +453,14 @@ const MomentBuilder = (() => {
     const set = (patch) => update({ ...c, ...patch });
     let body = null;
     if (c.type === 'place') body = (
-      <Row>{Object.entries({ home: 'Home', work: 'Work', gym: 'Gym', out: 'Out' }).map(([k, l]) => <Opt key={k} on={c.v === k} onClick={() => set({ v: k })}>{l}</Opt>)}</Row>
+      <Row>{Object.entries({ home: 'Home', work: 'Work', gym: 'Gym', out: 'Out' }).map(([k, l]) => <Opt key={k} on={vals(c).includes(k)} onClick={() => update(toggleVal(c, k))}>{l}</Opt>)}</Row>
     );
     if (c.type === 'weather') body = (
-      <Row>{Object.entries({ sun: 'Sunny', dry: 'Dry', rain: 'Rainy', cold: 'Cold', warm: 'Warm' }).map(([k, l]) => <Opt key={k} on={c.v === k} onClick={() => set({ v: k })}>{l}</Opt>)}</Row>
+      <Row>{Object.entries({ sun: 'Sunny', dry: 'Dry', rain: 'Rainy', cold: 'Cold', warm: 'Warm' }).map(([k, l]) => <Opt key={k} on={vals(c).includes(k)} onClick={() => update(toggleVal(c, k))}>{l}</Opt>)}</Row>
     );
     if (c.type === 'time') body = (
       <>
-        <Row wrap>{DAYPARTS.map(([k, l, s, e]) => <Opt key={k} basis="30%" on={c.start === s && c.end === e} onClick={() => set({ start: s, end: e })} sub={`${hhmm(s)}–${hhmm(e)}`}>{l}</Opt>)}</Row>
+        <Row wrap>{DAYPARTS.map(([k, l, s, e]) => <Opt key={k} basis="30%" on={windows(c).some((w) => w.start === s && w.end === e)} onClick={() => update(toggleWindow(c, s, e))} sub={`${hhmm(s)}–${hhmm(e)}`}>{l}</Opt>)}</Row>
         <DaySlider start={c.start} end={c.end} onChange={(s, e) => set({ start: s, end: e })}/>
         <Row>{[['every', 'Every day'], ['weekdays', 'Weekdays'], ['weekends', 'Weekends']].map(([k, l]) => <Opt key={k} on={c.days === k} onClick={() => set({ days: k })}>{l}</Opt>)}</Row>
       </>
@@ -458,11 +507,11 @@ const MomentBuilder = (() => {
       </>
     );
     if (c.type === 'mood') body = (
-      <Row>{[['low', 'Drained'], ['ok', 'Okay'], ['high', 'Great']].map(([k, l]) => <Opt key={k} on={c.v === k} onClick={() => set({ v: k })}>{l}</Opt>)}</Row>
+      <Row>{[['low', 'Drained'], ['ok', 'Okay'], ['high', 'Great']].map(([k, l]) => <Opt key={k} on={vals(c).includes(k)} onClick={() => update(toggleVal(c, k))}>{l}</Opt>)}</Row>
     );
     if (c.type === 'bedtime') body = <MiniStep value={c.min} min={15} max={120} step={15} suffix=" min" onChange={(v) => set({ min: v })}/>;
     if (c.type === 'focus') body = (
-      <Row>{[['work', 'Work'], ['personal', 'Personal'], ['reading', 'Reading']].map(([k, l]) => <Opt key={k} on={c.v === k} onClick={() => set({ v: k })}>{l}</Opt>)}</Row>
+      <Row>{[['work', 'Work'], ['personal', 'Personal'], ['reading', 'Reading']].map(([k, l]) => <Opt key={k} on={vals(c).includes(k)} onClick={() => update(toggleVal(c, k))}>{l}</Opt>)}</Row>
     );
     const title = STICKERS.find((s) => s.type === c.type).label;
     return (
@@ -477,6 +526,7 @@ const MomentBuilder = (() => {
           <button type="button" onClick={done} style={{ border: 'none', background: INK, color: '#fff', borderRadius: 999, padding: '7px 14px', fontFamily: FONT, fontWeight: 800, fontSize: 13, cursor: 'pointer' }}>Done</button>
         </div>
         {body}
+        {MULTI.includes(c.type) && <div style={{ fontSize: 11.5, color: INK_SOFT, marginTop: 10 }}>Tap more than one for “or” — e.g. {c.type === 'time' ? 'morning or evening' : c.type === 'place' ? 'home or the gym' : c.type === 'weather' ? 'sunny or dry' : 'either'}.</div>}
       </div>
     );
   }
@@ -484,17 +534,21 @@ const MomentBuilder = (() => {
   // ─── presets ───────────────────────────────────────────────────────────
   const PRESETS = {
     empty: { conds: [], goals: ['Walk'] },
-    sunnyHome: { conds: [{ type: 'weather', v: 'sun' }, { type: 'time', start: 360, end: 660, days: 'every' }, { type: 'place', v: 'home' }], goals: ['Walk', 'Stretching routine'] },
-    afterRun: { conds: [{ type: 'goal', goal: 'run', mode: 'after', amount: 20, unit: 'min', period: 'today' }, { type: 'place', v: 'home' }], goals: ['Stretching routine'] },
-    whileKitchen: { conds: [{ type: 'goal', goal: 'kitchen', mode: 'during' }], goals: ['Spanish podcast'] },
-    rainyEvening: { conds: [{ type: 'weather', v: 'rain' }, { type: 'time', start: 1050, end: 1290, days: 'every' }, { type: 'place', v: 'home' }], goals: ['All Chores', 'Guitar practice'] },
-    wfh: { conds: [{ type: 'calendar', mode: 'afterMeeting', min: 15 }, { type: 'place', v: 'home' }, { type: 'mood', v: 'low' }], goals: ['Meditate'] },
-    bedtime: { conds: [{ type: 'bedtime', min: 60 }, { type: 'place', v: 'home' }], goals: ['Read before bed', 'All Mindfulness'] },
+    meditateOr: { cat: 'meditate', conds: [{ type: 'time', start: 360, end: 660, days: 'every', extra: [{ start: 1050, end: 1290 }] }, { type: 'place', v: 'home' }], goals: ['Meditate'] },
+    homeOrGym: { cat: 'move', conds: [{ type: 'place', v: 'home', alts: ['gym'] }, { type: 'weather', v: 'sun', alts: ['dry'] }, { type: 'time', start: 360, end: 660, days: 'weekdays' }], goals: ['Stretching routine'] },
+    sunnyHome: { cat: 'move', conds: [{ type: 'weather', v: 'sun' }, { type: 'time', start: 360, end: 660, days: 'every' }, { type: 'place', v: 'home' }], goals: ['Walk', 'Stretching routine'] },
+    afterRun: { cat: 'move', conds: [{ type: 'goal', goal: 'run', mode: 'after', amount: 20, unit: 'min', period: 'today' }, { type: 'place', v: 'home' }], goals: ['Stretching routine'] },
+    whileKitchen: { cat: 'learn', conds: [{ type: 'goal', goal: 'kitchen', mode: 'during' }], goals: ['Spanish podcast'] },
+    rainyEvening: { cat: 'chores', conds: [{ type: 'weather', v: 'rain' }, { type: 'time', start: 1050, end: 1290, days: 'every' }, { type: 'place', v: 'home' }], goals: ['All Chores', 'Guitar practice'] },
+    wfh: { cat: 'meditate', conds: [{ type: 'calendar', mode: 'afterMeeting', min: 15 }, { type: 'place', v: 'home' }, { type: 'mood', v: 'low' }], goals: ['Meditate'] },
+    bedtime: { cat: 'side', conds: [{ type: 'bedtime', min: 60 }, { type: 'place', v: 'home' }], goals: ['Read before bed', 'All Mindfulness'] },
   };
 
   // ─── app ───────────────────────────────────────────────────────────────
-  function App({ preset = 'empty', goalName, onClose, onSave, startEditing = null }) {
+  function App({ preset = 'empty', goalName, cat, onClose, onSave, startEditing = null }) {
     const p = PRESETS[preset] || PRESETS.empty;
+    const th = THEME[cat || p.cat || 'meditate'];
+    const [savedWays, setSavedWays] = React.useState([]);
     const [conds, setConds] = React.useState(() => p.conds.map((c) => ({ ...c })));
     const [goals, setGoals] = React.useState(() => (goalName ? [goalName] : p.goals));
     const [editing, setEditing] = React.useState(startEditing);
@@ -516,6 +570,19 @@ const MomentBuilder = (() => {
     const update = (c) => setConds((cs) => cs.map((x) => (x.type === c.type ? c : x)));
     const remove = (type) => { setConds((cs) => cs.filter((x) => x.type !== type)); setEditing(null); };
     const current = editing && conds.find((c) => c.type === editing);
+
+    // An "or" across stickers = a second moment for the same goals.
+    const orAnotherWay = () => {
+      setCelebrate(true);
+      setTimeout(() => {
+        setCelebrate(false);
+        setSavedWays((w) => [...w, name]);
+        onSave && onSave(name, { keepOpen: true });
+        setConds([]);
+        setCustomName(null);
+        setEditing(null);
+      }, 700);
+    };
 
     const save = () => {
       setCelebrate(true);
@@ -560,21 +627,45 @@ const MomentBuilder = (() => {
               : <span style={{ marginTop: 6, fontSize: 13, color: INK_DIM }}>✎</span>}
           </div>
 
-          {/* sentence */}
-          <div style={{ marginTop: 6, lineHeight: 1.9 }}>
-            <span style={{ fontSize: 16, fontWeight: 700, color: INK_SOFT, marginRight: 4 }}>When</span>
-            {conds.length === 0 && <span style={{ fontSize: 16, color: INK_DIM, fontWeight: 700 }}>… pick some stickers</span>}
-            {conds.map((c, i) => (
-              <React.Fragment key={c.type}>
-                {i > 0 && <span style={{ fontSize: 13, color: INK_SOFT, fontWeight: 700, margin: '0 3px' }}>and</span>}
-                <button type="button" onClick={() => setEditing(c.type)} style={{
-                  border: 'none', borderRadius: 11, padding: '4px 10px', margin: '2px 0', cursor: 'pointer', fontFamily: FONT, fontWeight: 800, fontSize: 15.5,
-                  background: editing === c.type ? INK : '#fff', color: editing === c.type ? '#fff' : INK, boxShadow: '0 1px 3px rgba(60,40,30,0.12)',
-                  animation: justAdded === c.type ? 'mb-pop .5s cubic-bezier(.3,1.6,.5,1)' : 'none',
-                }}>{phrase(c)}</button>
-              </React.Fragment>
-            ))}
+          {/* sentence — same tokens as the goal editor's sentence builder */}
+          {savedWays.length > 0 && (
+            <div style={{ fontSize: 12.5, color: INK_SOFT, margin: '2px 0 4px' }}>
+              Saved {savedWays.map((n) => `“${n}”`).join(', ')} — now another way to offer the same goals.
+            </div>
+          )}
+          <div style={{ marginTop: 4, lineHeight: 1.6 }}>
+            <span style={{ fontSize: 22, fontWeight: 800, color: INK, letterSpacing: -0.4, margin: '0 4px 0 0' }}>When</span>
+            {conds.length === 0 && <span style={{ fontSize: 22, color: INK_DIM, fontWeight: 800, letterSpacing: -0.4 }}>…</span>}
+            {conds.map((c, i) => {
+              const sel = editing === c.type;
+              const parts = phrase(c).split(' or ');
+              return (
+                <React.Fragment key={c.type}>
+                  {i > 0 && <span style={{ fontSize: 22, fontWeight: 800, color: INK, letterSpacing: -0.4, margin: '0 2px' }}>and</span>}
+                  <button type="button" onClick={() => setEditing(c.type)} style={{
+                    display: 'inline-flex', alignItems: 'center', border: 'none', cursor: 'pointer',
+                    background: sel ? th.ink : th.tint, color: sel ? '#fff' : th.ink,
+                    fontFamily: FONT, fontWeight: 800, fontSize: 22, letterSpacing: -0.4, lineHeight: 1.15,
+                    padding: '3px 10px', borderRadius: 11, margin: '3px 2px',
+                    animation: justAdded === c.type ? 'mb-pop .5s cubic-bezier(.3,1.6,.5,1)' : 'none',
+                  }}>
+                    {parts.map((pt, j) => (
+                      <React.Fragment key={j}>
+                        {j > 0 && <span style={{ fontWeight: 700, opacity: 0.55, margin: '0 5px' }}>or</span>}
+                        {pt}
+                      </React.Fragment>
+                    ))}
+                  </button>
+                </React.Fragment>
+              );
+            })}
+            <span style={{ fontSize: 22, fontWeight: 800, color: INK }}>{conds.length ? '.' : ''}</span>
           </div>
+          {conds.length > 0 && (
+            <button type="button" onClick={orAnotherWay} style={{ marginTop: 8, border: `1.5px dashed ${INK_DIM}`, background: 'transparent', borderRadius: 999, padding: '6px 12px', fontFamily: FONT, fontWeight: 800, fontSize: 12.5, color: INK, cursor: 'pointer' }}>
+              + Or another way…
+            </button>
+          )}
 
           {/* frequency gut check */}
           {freq && (
@@ -608,7 +699,7 @@ const MomentBuilder = (() => {
                     );
                   })}
                 </div>
-                <div style={{ fontSize: 11.5, color: INK_SOFT, marginTop: 10 }}>All stickers must be true at once. Want an “or”? Make a second moment.</div>
+                <div style={{ fontSize: 11.5, color: INK_SOFT, marginTop: 10 }}>Stickers combine with “and”. For “or”, pick several options inside a sticker — or tap “Or another way”.</div>
               </>
             )}
           </div>

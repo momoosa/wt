@@ -1062,7 +1062,14 @@ accessibility fallback, offered as "Edit as list" in the ⋯ menu.
    - The status bar turns white on night skies.
    - The sheet below overlaps the scene by 18pt with 22pt top corners.
 2. **Name**: 25pt, 800 weight, wraps to 2 lines. It's auto-generated (§19.5) and editable; editing shows a "✦ auto" pill to restore the generated name.
-3. **Sentence**: "When [token] and [token] and [token]". Tokens are white pills (ink when selected); tap one to open its editor. A newly added token pops in.
+3. **Sentence**: "When [token] and [token] and [token]." **Tokens use the goal editor's sentence-builder style (§17.2):**
+   - theme `tint` fill and theme `ink` text, 22pt, 800 weight, −0.4 tracking, 11pt radius, 3/10 padding;
+   - the selected token is ink-filled with white text;
+   - the connecting words ("When", "and", ".") are plain 22pt 800-weight ink;
+   - an "or" inside a token is drawn at 55% opacity, 700 weight.
+
+   The theme is the goal's (passed in from the goal editor), or a neutral Mindfulness tint from Moments. Tap a token to open its editor; a newly added token pops in.
+   Under the sentence there's a dashed "**+ Or another way…**" chip (§19.8).
 4. **Gut check** line (§19.6), with a coloured dot.
 5. **Palette / editor tray** (`#EDEDF2`, 20 radius). It shows either the sticker grid or the editor for the selected condition:
    - **Stickers**: a 4 × 2 grid of slightly rotated tiles (−2…2°) that straighten on press, with an icon and label. Added ones turn ink. Footer: "All stickers must be true at once. Want an 'or'? Make a second moment."
@@ -1114,6 +1121,22 @@ springs for the sun position. No Lottie needed.
 
 One of each type per moment. Tapping an added sticker opens its editor rather
 than adding a duplicate.
+
+### 19.8 "Or" logic
+
+- **Within a sticker: yes.** Place, Time of day, Weather, How I feel and Focus are **multi-select**. Picking several gives "or":
+  - "at home **or** the gym"
+  - "in the morning **or** evening" (scenario 2)
+  - "it's sunny **or** dry"
+  - "I'm drained **or** okay"
+  - "in Work **or** Reading Focus"
+
+  The editor hint says "Tap more than one for 'or'". The last selected option can't be removed; use **Remove** to drop the sticker. The scene shows a smaller second prop with an "or" tag, a ghost sun on the arc for each extra time window, and an "or dry" badge.
+- **Across stickers: no.** Stickers always combine with **and**; mixing and/or in one sentence needs brackets and can't be drawn. "**+ Or another way…**" saves the current moment (with a small confetti burst) and resets the builder for the same goals, with the note "Saved 'X' — now another way to offer the same goals." From the goal editor, each saved way becomes its own chip.
+- **Names and gut check:**
+  - Names pluralise naturally: "Mornings & evenings at home", "Sunny or dry mornings at home or gym".
+  - The frequency estimate sums the alternatives within a sticker (capped at 100%).
+- **Model:** multi-select conditions carry sets or arrays — `place(Set<PlaceID>)`, `weather(Set<…>)`, `timeWindows([TimeWindow], days:)`, `mood(Set<…>)`, `focus(Set<…>)`. A condition holds if **any** of its values holds; a moment holds if **all** of its conditions hold. `Moment` gains no grouping. "Or another way" is just two `Moment`s with the same `includedGoals`.
 
 ### 19.5 Auto name
 
