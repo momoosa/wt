@@ -22,7 +22,7 @@ struct Provider: AppIntentTimelineProvider {
     }
 
     @MainActor
-    private func snapshotRecommendations() -> [RecommendedSession] {
+    private func snapshotRecommendations() -> [WidgetItem] {
         guard let context = makeContext() else { return [] }
         return recommendations(for: Date(), context: context, timer: readActiveTimer())
     }
@@ -102,8 +102,18 @@ struct Provider: AppIntentTimelineProvider {
 
     private var appGroupIdentifier: String { "group.com.moosa.momentum.ios" }
 
+    /// Held for the life of the extension: a `ModelContext` doesn't keep its container
+    /// alive, so a container local to `makeContext()` was freed on return and the next
+    /// fetch trapped inside SwiftData — the widget crashed and never rendered.
+    @MainActor private static var sharedContainer: ModelContainer?
+
     @MainActor
     private func makeContext() -> ModelContext? {
+        if let container = Self.sharedContainer {
+            let context = ModelContext(container)
+            context.autosaveEnabled = false
+            return context
+        }
         let schema = Schema([
             Goal.self, GoalTag.self, GoalSession.self, Day.self,
             HistoricalSession.self, ChecklistItemSession.self, IntervalListSession.self,
@@ -118,7 +128,8 @@ struct Provider: AppIntentTimelineProvider {
             print("❌ Widget: Failed to create model container")
             return nil
         }
-        let context = container.mainContext
+        Self.sharedContainer = container
+        let context = ModelContext(container)
         context.autosaveEnabled = false  // The widget is read-only; never persist changes.
         return context
     }
@@ -139,28 +150,20 @@ struct Provider: AppIntentTimelineProvider {
         )
     }
 
-    // MARK: - Recommendations (derived from durable goals)
+    // MARK: - Recommendations
 
-    /// Ranks what to do on `date` straight from the durable `Goal` definitions,
-    /// enriching each with its materialised `GoalSession` (progress, live timer) when
-    /// one exists. Goals scheduled for the date but not yet materialised are surfaced
-    /// as zero-progress placeholders, so the widget never shows an empty day just
-    /// because the app hasn't created today's sessions yet.
+    /// Today mirrors the app's v2 list (order, theme, today line) from the snapshot the
+    /// app publishes; other days — and today before the app has run — are derived from
+    /// the durable goals and the weekly plan, so the widget is never empty for lack of
+    /// a snapshot. Either way each row is enriched with its live session when one exists.
     @MainActor
-    private func recommendations(for date: Date, context: ModelContext, timer: ActiveTimerInfo?) -> [RecommendedSession] {
+    private func recommendations(for date: Date, context: ModelContext, timer: ActiveTimerInfo?) -> [WidgetItem] {
         let calendar = Calendar.current
         let weekday = calendar.component(.weekday, from: date)
         let dayID = date.yearMonthDayID(with: calendar)
 
         let activeGoals = ((try? context.fetch(FetchDescriptor<Goal>())) ?? []).filter { $0.status == .active }
         let goalsByID = Dictionary(activeGoals.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { a, _ in a })
-
-        // Membership and order come from the weekly plan's slice for this weekday, so
-        // the widget matches the app exactly and honours the user's week edits
-        // (skip / move). Falls back to a freshly generated plan if the app hasn't
-        // written one yet, keeping the widget self-sufficient.
-        let plan = loadOrBuildPlan(goals: activeGoals, on: date)
-        let slice = plan.slots(forWeekday: weekday)
 
         // Materialised session rows for this date, if the app has created them.
         var sessionByGoal: [UUID: GoalSession] = [:]
@@ -172,12 +175,33 @@ struct Provider: AppIntentTimelineProvider {
             }
         }
 
-        var result: [RecommendedSession] = []
-        for slot in slice {
-            guard let goal = goalsByID[slot.goalID], goal.status == .active else { continue }
+        let snapshot = WidgetTodaySnapshot.load()
+        if let snapshot, snapshot.dayID == dayID {
+            return snapshot.items.prefix(10).compactMap { item in
+                guard let goal = goalsByID[item.goalID] else { return nil }
+                let session = sessionByGoal[goal.id]
+                if session?.status == .skipped { return nil }
+                return makeItem(goal: goal, session: session, dayID: dayID, timer: timer,
+                                theme: GlowTheme(rawValue: item.theme) ?? .side, symbol: item.symbol,
+                                line: item.line, fraction: item.fraction, isTick: item.isTick, isBehind: item.isBehind)
+            }
+        }
+
+        // Membership and order come from the weekly plan's slice for this weekday.
+        let plan = loadOrBuildPlan(goals: activeGoals, on: date)
+        var result: [WidgetItem] = []
+        for slot in plan.slots(forWeekday: weekday) {
+            guard let goal = goalsByID[slot.goalID] else { continue }
             let session = sessionByGoal[goal.id]
             if let session, session.status == .skipped || session.hasMetDailyTarget { continue }
-            result.append(makeRecommendation(goal: goal, session: session, dayID: dayID, weekday: weekday, plannedTarget: slot.targetValue, timer: timer))
+            let style = snapshot?.styles[goal.id.uuidString]
+            let theme = style.flatMap { GlowTheme(rawValue: $0.theme) }
+                ?? GlowTheme.infer(tagTitle: goal.primaryTag?.title, themeID: goal.primaryTag?.themeID ?? goal.themeID, goalTitle: goal.title)
+            let target = slot.targetValue ?? goal.unifiedTarget(for: weekday)
+            let line = session?.formattedTime ?? placeholderLine(goal: goal, target: target)
+            result.append(makeItem(goal: goal, session: session, dayID: dayID, timer: timer,
+                                   theme: theme, symbol: style?.symbol ?? goal.iconName ?? theme.symbol,
+                                   line: line, fraction: session?.progress ?? 0, isTick: false, isBehind: false))
             if result.count >= 10 { break }
         }
         return result
@@ -196,444 +220,375 @@ struct Provider: AppIntentTimelineProvider {
     }
 
     @MainActor
-    private func makeRecommendation(goal: Goal, session: GoalSession?, dayID: String, weekday: Int, plannedTarget: Double? = nil, timer: ActiveTimerInfo?) -> RecommendedSession {
-        let isHealthKitSynced = goal.healthKitSyncEnabled && goal.healthKitMetric != nil
-        let supportsWrite = goal.healthKitMetric?.supportsWrite ?? true
-        let theme = goal.resolvedTheme
-
-        if let session {
-            let isActive = timer?.sessionID == session.id.uuidString
-            var timerStart: Date? = nil
-            var elapsed = session.elapsedTime
-            if isActive, let start = timer?.startDate, start > 0 {
-                timerStart = Date(timeIntervalSince1970: start)
-                if let base = timer?.elapsed { elapsed = base }
-            }
-            return RecommendedSession(
-                id: session.id, title: session.title, theme: theme, progress: session.progress,
-                formattedTime: session.formattedTime, hasMetTarget: session.hasMetDailyTarget, dayID: dayID,
-                isTimerActive: isActive, isHealthKitSynced: isHealthKitSynced, supportsWrite: supportsWrite,
-                isPinned: session.pinnedInWidget, timerStartDate: timerStart, elapsedTime: elapsed,
-                dailyTarget: session.unifiedTargetValue, isPlaceholder: false
-            )
+    private func makeItem(goal: Goal, session: GoalSession?, dayID: String, timer: ActiveTimerInfo?,
+                          theme: GlowTheme, symbol: String, line: String, fraction: Double,
+                          isTick: Bool, isBehind: Bool) -> WidgetItem {
+        let readOnlyHealth = goal.healthKitSyncEnabled && goal.healthKitMetric != nil
+            && !(goal.healthKitMetric?.supportsWrite ?? true)
+        var timerStart: Date? = nil
+        var elapsed = session?.elapsedTime ?? 0
+        let isActive = session != nil && timer?.sessionID == session?.id.uuidString
+        if isActive, let start = timer?.startDate, start > 0 {
+            timerStart = Date(timeIntervalSince1970: start)
+            if let base = timer?.elapsed { elapsed = base }
         }
-
-        // No session materialised yet — synthesise a zero-progress recommendation from
-        // the plan slice (or the goal). Tapping it opens the app, which creates the real session.
-        let target = plannedTarget ?? goal.unifiedTarget(for: weekday)
-        return RecommendedSession(
-            id: goal.id, title: goal.title, theme: theme, progress: 0,
-            formattedTime: placeholderFormattedTime(goal: goal, target: target), hasMetTarget: false, dayID: dayID,
-            isTimerActive: false, isHealthKitSynced: isHealthKitSynced, supportsWrite: supportsWrite,
-            isPinned: false, timerStartDate: nil, elapsedTime: 0, dailyTarget: target, isPlaceholder: true
+        return WidgetItem(
+            id: session?.id ?? goal.id, dayID: dayID, title: session?.title ?? goal.title,
+            theme: theme, symbol: symbol, line: line, fraction: fraction, isTick: isTick, isBehind: isBehind,
+            isTimerActive: isActive, timerStartDate: timerStart, elapsedTime: elapsed,
+            // Ticks, read-only Health goals and goals without a session yet open the app.
+            opensApp: session == nil || isTick || readOnlyHealth
         )
     }
 
     @MainActor
-    private func placeholderFormattedTime(goal: Goal, target: Double) -> String {
+    private func placeholderLine(goal: Goal, target: Double) -> String {
         switch goal.targetUnit {
         case .seconds, .screenTime:
             return TimeInterval(0).formattedProgress(target: target)
         case .steps:
-            return "0/\(Int(target).formatted())"
+            return "0 of \(Int(target).formatted()) steps"
         case .kilocalories:
-            return "0/\(Int(target)) cal"
+            return "0 of \(Int(target)) kcal"
         }
     }
 }
 
-struct RecommendedSession: Identifiable {
+// MARK: - Model
+
+struct WidgetItem: Identifiable {
+    /// The session's ID, or the goal's when the app hasn't created today's session.
     let id: UUID
-    let title: String
-    let theme: ThemePreset
-    let progress: Double
-    let formattedTime: String
-    let hasMetTarget: Bool
     let dayID: String
+    let title: String
+    let theme: GlowTheme
+    let symbol: String
+    let line: String
+    let fraction: Double
+    let isTick: Bool
+    let isBehind: Bool
     let isTimerActive: Bool
-    let isHealthKitSynced: Bool
-    let supportsWrite: Bool
-    let isPinned: Bool
-    
-    // Timer data for live updates
     let timerStartDate: Date?
     let elapsedTime: TimeInterval
-    let dailyTarget: TimeInterval
+    let opensApp: Bool
 
-    /// True when this row is derived from a goal whose session hasn't been created
-    /// yet (the app hasn't run today). It renders as a "not started" row and its
-    /// controls open the app instead of driving a non-existent session.
-    let isPlaceholder: Bool
-
-    init(id: UUID, title: String, theme: ThemePreset, progress: Double, formattedTime: String,
-         hasMetTarget: Bool, dayID: String, isTimerActive: Bool, isHealthKitSynced: Bool,
-         supportsWrite: Bool, isPinned: Bool, timerStartDate: Date?, elapsedTime: TimeInterval,
-         dailyTarget: TimeInterval, isPlaceholder: Bool = false) {
-        self.id = id
-        self.title = title
-        self.theme = theme
-        self.progress = progress
-        self.formattedTime = formattedTime
-        self.hasMetTarget = hasMetTarget
-        self.dayID = dayID
-        self.isTimerActive = isTimerActive
-        self.isHealthKitSynced = isHealthKitSynced
-        self.supportsWrite = supportsWrite
-        self.isPinned = isPinned
-        self.timerStartDate = timerStartDate
-        self.elapsedTime = elapsedTime
-        self.dailyTarget = dailyTarget
-        self.isPlaceholder = isPlaceholder
-    }
+    var url: URL { URL(string: "momentum://goal/\(id.uuidString)")! }
 }
 
 struct SimpleEntry: TimelineEntry {
     let date: Date
-    let recommendations: [RecommendedSession]
+    let recommendations: [WidgetItem]
     let configuration: ConfigurationAppIntent
+
+    /// Goals already done today, from the app's snapshot (0 on other days).
+    var doneCount: Int {
+        guard let snapshot = WidgetTodaySnapshot.load(),
+              snapshot.dayID == date.yearMonthDayID(with: .current) else { return 0 }
+        return snapshot.doneCount
+    }
 }
 
-struct MomentumWidgetEntryView : View {
+// MARK: - Views
+
+struct MomentumWidgetEntryView: View {
     @Environment(\.widgetFamily) var widgetFamily
     var entry: Provider.Entry
 
     var body: some View {
         switch widgetFamily {
-        case .systemSmall:
-            SmallWidgetView(entry: entry)
-        case .systemMedium:
-            MediumWidgetView(entry: entry)
-        case .systemLarge, .systemExtraLarge:
-            LargeWidgetView(entry: entry)
-        default:
-            SmallWidgetView(entry: entry)
+        case .systemMedium: MediumWidgetView(entry: entry)
+        case .systemLarge, .systemExtraLarge: LargeWidgetView(entry: entry)
+        default: SmallWidgetView(entry: entry)
         }
     }
 }
 
-// MARK: - Reusable Widget Container
+/// Today's sky behind the list — the same part-of-day tint as the app's Today.
+struct WidgetSky: View {
+    let date: Date
 
-/// A reusable container that handles vertical spacing for widget cells
-/// - When items == maxItems: Cells expand to fill vertical space equally
-/// - When items < maxItems: Cells use natural height and are pushed to the top
-struct WidgetCellContainer<Content: View>: View {
-    let items: Int
-    let maxItems: Int
-    let spacing: CGFloat
-    let padding: CGFloat
-    @ViewBuilder let content: Content
-    
     var body: some View {
-        VStack(spacing: spacing) {
-            content
-            
-            if items < maxItems {
-                Spacer(minLength: 0)
-            }
+        let colors: [Color] = switch Calendar.current.component(.hour, from: date) {
+        case 5..<9: [Color.glow(0xFFD9C2, 0x3A2A26), Color.glow(0xFCE8DA, 0x241D1C)]
+        case 9..<17: [Color.glow(0xCFE3FA, 0x1E2B3A), Color.glow(0xE6EFFA, 0x181D24)]
+        case 17..<20: [Color.glow(0xFFC7A8, 0x3A2724), Color.glow(0xF6D8E4, 0x261D22)]
+        default: [Color.glow(0xC9C6EE, 0x25233D), Color.glow(0xE2E0F5, 0x1A1A26)]
         }
-        .frame(maxHeight: .infinity)
-        .padding(padding)
+        LinearGradient(colors: colors + [Glow.paper], startPoint: .top, endPoint: .bottom)
     }
 }
 
-// MARK: - Small Widget
-private struct Constants {
-    static let padding = 10.0
-}
-struct SmallWidgetView: View {
-    let entry: Provider.Entry
-    
-    var body: some View {
-        if entry.recommendations.isEmpty {
-            VStack {
-                Text("No goals today")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            let itemCount = min(entry.recommendations.count, 3)
-            WidgetCellContainer(items: itemCount, maxItems: 3, spacing: 4, padding: Constants.padding) {
-                ForEach(entry.recommendations.prefix(3)) { session in
-                    MediumWidgetCell(session: session)
-                        .frame(maxHeight: itemCount == 3 ? .infinity : nil)
+/// The solid (hero) or gradient (row) play button, with the progress ring on rows.
+struct WidgetPlayButton: View {
+    enum Style { case solid, gradient }
+    let item: WidgetItem
+    var style: Style = .solid
+    var size: CGFloat = 36
+
+    private var symbol: String {
+        item.isTick ? "checkmark" : (item.isTimerActive ? "pause.fill" : "play.fill")
+    }
+
+    private var face: some View {
+        ZStack {
+            switch style {
+            case .solid:
+                Circle().fill(item.theme.ink)
+            case .gradient:
+                Circle().fill(item.theme.gradient)
+                    .overlay(Circle().strokeBorder(Glow.card, lineWidth: 2))
+                if item.fraction > 0 {
+                    let inset = 2 + size * 0.1
+                    Circle().stroke(item.theme.ink.opacity(0.14), lineWidth: 2.5).padding(inset)
+                    Circle().trim(from: 0, to: min(item.fraction, 1))
+                        .stroke(item.theme.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                        .padding(inset)
                 }
             }
+            Image(systemName: symbol)
+                .font(.system(size: size * (style == .gradient && item.fraction > 0 ? 0.3 : 0.36), weight: .black))
+                .foregroundStyle(style == .solid ? Color.white : item.theme.ink)
+                .offset(x: item.isTimerActive || item.isTick ? 0 : size * 0.04)
+        }
+        .frame(width: size, height: size)
+    }
+
+    var body: some View {
+        if item.opensApp {
+            Link(destination: item.url) { face }
+        } else {
+            Button(intent: ToggleTimerIntent(sessionID: item.id.uuidString, dayID: item.dayID)) { face }
+                .buttonStyle(.plain)
         }
     }
 }
 
-// MARK: - Medium Widget
+/// "12 of 20 min today", or the live count while the timer runs.
+struct WidgetLine: View {
+    let item: WidgetItem
+    var font: Font = Glow.body(11.5, weight: .heavy)
+    /// "12 of 20 min" where space is tight.
+    var dropToday = false
+
+    var body: some View {
+        if item.isTimerActive, let start = item.timerStartDate {
+            Text(timerInterval: start.addingTimeInterval(-item.elapsedTime)...Date.distantFuture, countsDown: false)
+                .font(font).monospacedDigit()
+        } else {
+            let line = dropToday && item.line.hasSuffix(" today") ? String(item.line.dropLast(6)) : item.line
+            Text(line).font(font).lineLimit(1)
+        }
+    }
+}
+
+struct WidgetCatchUp: View {
+    var onGradient = true
+
+    var body: some View {
+        Text("CATCH UP")
+            .font(Glow.label(8.5))
+            .tracking(0.8)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2.5)
+            .foregroundStyle(onGradient ? Color(glowHex: 0xC0392B) : Glow.onInk)
+            .background(onGradient ? Color.white.opacity(0.85) : Glow.bad, in: Capsule())
+    }
+}
+
+/// The top goal on its theme gradient — Today's hero card in miniature.
+struct WidgetHero: View {
+    let item: WidgetItem
+    var titleSize: CGFloat = 16
+    var playSize: CGFloat = 38
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 6) {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 13, weight: .bold))
+                    .frame(width: 28, height: 28)
+                    .background(Color.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 8.5, style: .continuous))
+                Spacer(minLength: 0)
+                if item.isBehind { WidgetCatchUp() }
+            }
+            Text(item.title)
+                .font(Glow.heading(titleSize))
+                .lineLimit(2)
+                .minimumScaleFactor(0.8)
+            Spacer(minLength: 0)
+            HStack(alignment: .bottom, spacing: 6) {
+                WidgetLine(item: item, font: Glow.body(11.5, weight: .heavy))
+                    .minimumScaleFactor(0.8)
+                Spacer(minLength: 0)
+                WidgetPlayButton(item: item, style: .solid, size: playSize)
+            }
+        }
+        .foregroundStyle(item.theme.ink)
+    }
+}
+
+/// A "Later" row: glyph tile, title, line, gradient play button with ring.
+/// Compact (medium widget) drops the tile so the title has room for two lines.
+struct WidgetRow: View {
+    let item: WidgetItem
+    var compact = false
+
+    var body: some View {
+        HStack(spacing: compact ? 6 : 9) {
+            if !compact {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 13.5, weight: .bold))
+                    .foregroundStyle(item.theme.accent)
+                    .frame(width: 32, height: 32)
+                    .background(item.theme.tint, in: RoundedRectangle(cornerRadius: 9.5, style: .continuous))
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(item.title)
+                    .font(Glow.heading(compact ? 12.5 : 14))
+                    .foregroundStyle(Glow.ink)
+                    .lineLimit(compact ? 2 : 1)
+                    .minimumScaleFactor(0.85)
+                HStack(spacing: 5) {
+                    WidgetLine(item: item, font: Glow.body(compact ? 10.5 : 11.5, weight: .bold), dropToday: compact)
+                        .foregroundStyle(Glow.inkSoft)
+                        .minimumScaleFactor(0.85)
+                    if item.isBehind && !compact { WidgetCatchUp(onGradient: false) }
+                }
+            }
+            Spacer(minLength: 2)
+            WidgetPlayButton(item: item, style: .gradient, size: compact ? 30 : 34)
+        }
+        .padding(.leading, compact ? 11 : 11)
+        .padding(.trailing, compact ? 8 : 11)
+        .padding(.vertical, compact ? 7 : 8)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(Glow.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+    }
+}
+
+struct WidgetAllDone: View {
+    let doneCount: Int
+
+    var body: some View {
+        VStack(spacing: 6) {
+            Image(systemName: doneCount > 0 ? "checkmark.circle.fill" : "sun.max.fill")
+                .font(.system(size: 26, weight: .bold))
+                .foregroundStyle(Glow.accent)
+            Text(doneCount > 0 ? "All done for today" : "Nothing planned")
+                .font(Glow.heading(14))
+                .foregroundStyle(Glow.ink)
+            if doneCount > 0 {
+                Text("\(doneCount) goal\(doneCount == 1 ? "" : "s") done")
+                    .font(Glow.body(11.5))
+                    .foregroundStyle(Glow.inkSoft)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+// MARK: Small — the hero
+
+struct SmallWidgetView: View {
+    let entry: Provider.Entry
+
+    var body: some View {
+        if let first = entry.recommendations.first {
+            Link(destination: first.url) {
+                WidgetHero(item: first, titleSize: 15, playSize: 36)
+                    .padding(13)
+            }
+            .containerBackground(for: .widget) { first.theme.gradient }
+        } else {
+            WidgetAllDone(doneCount: entry.doneCount)
+                .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
+        }
+    }
+}
+
+// MARK: Medium — hero + two rows
 
 struct MediumWidgetView: View {
     let entry: Provider.Entry
-    
+
     var body: some View {
-        if entry.recommendations.isEmpty {
-            VStack {
-                Text("No active goals")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
-        } else {
-            // Compact mode: Show max 3 sessions with action buttons
-            // Extended mode: Show up to 6 sessions in grid
-            let useCompactMode = entry.configuration.mediumLayout == .compact || entry.recommendations.count <= 3
-            
-            if useCompactMode {
-                // Compact: 1-3 items in a single vertical column with action buttons on the right
-                let itemCount = min(entry.recommendations.count, 3)
-                WidgetCellContainer(items: itemCount, maxItems: 3, spacing: 4, padding: Constants.padding) {
-                    HStack(spacing: 8) {
-                        VStack(spacing: 4) {
-                            ForEach(entry.recommendations.prefix(3)) { session in
-                                MediumWidgetCell(session: session)
-                                    .frame(maxHeight: itemCount == 3 ? .infinity : nil)
+        let items = entry.recommendations
+        Group {
+            if let first = items.first {
+                HStack(spacing: 8) {
+                    Link(destination: first.url) {
+                        WidgetHero(item: first, titleSize: 15, playSize: 34)
+                            .padding(12)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                            .background(first.theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                    }
+                    if items.count > 1 {
+                        VStack(spacing: 6) {
+                            ForEach(items.dropFirst().prefix(2)) { item in
+                                Link(destination: item.url) { WidgetRow(item: item, compact: true) }
                             }
-                        }
-                        .frame(maxWidth: .infinity)
-                        
-                        // Action buttons
-                        VStack(spacing: 8) {
-                            Spacer()
-                            HStack {
-                                Spacer()
-                                // Search button
-                                Link(destination: URL(string: "momentum://search")!) {
-                                    Image(systemName: "magnifyingglass.circle.fill")
-                                        .font(.largeTitle)
-                                        .foregroundStyle(.gray.gradient)
-                                }
-                                
-                                Spacer()
-                                
-                                // Add button
-                                Link(destination: URL(string: "momentum://new")!) {
-                                    Image(systemName: "plus.circle.fill")
-                                        .font(.largeTitle)
-                                        .foregroundStyle(.blue.gradient)
-                                }
-                                Spacer()
-                            }
-                            
+                            if items.count == 2 { Spacer(minLength: 0).frame(maxHeight: .infinity) }
                         }
                         .frame(maxWidth: .infinity)
                     }
                 }
+                .padding(9)
             } else {
-                // Extended: 4-6 items in a 2-column grid
-                let maxItems = min(entry.recommendations.count, 6)
-                let rows = (maxItems + 1) / 2
-                
-                WidgetCellContainer(items: rows, maxItems: 3, spacing: 4, padding: Constants.padding) {
-                    Grid(horizontalSpacing: 4, verticalSpacing: 4) {
-                        ForEach(0..<rows, id: \.self) { row in
-                            GridRow {
-                                ForEach(0..<2, id: \.self) { column in
-                                    let index = row * 2 + column
-                                    if index < maxItems {
-                                        let session = entry.recommendations[index]
-                                        MediumWidgetCell(session: session)
-                                            .frame(maxHeight: rows == 3 ? .infinity : nil)
-                                    } else {
-                                        Color.clear
-                                            .gridCellUnsizedAxes([.horizontal, .vertical])
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                WidgetAllDone(doneCount: entry.doneCount)
             }
         }
+        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
     }
 }
 
-// MARK: - Medium Widget Cell
-
-struct MediumWidgetCell: View {
-    let session: RecommendedSession
-    @Environment(\.colorScheme) private var colorScheme
-    
-    var body: some View {
-        HStack(spacing: 6) {
-            // Background tap area - opens app
-            Link(destination: URL(string: "momentum://goal/\(session.id.uuidString)")!) {
-                VStack(alignment: .leading, spacing: 0) {
-                    Text(session.title)
-                        .font(.caption)
-                        .fontWeight(.semibold)
-                        .lineLimit(1)
-                        .foregroundStyle(session.theme.color(for: colorScheme))
-                    
-                    HStack(spacing: 4) {
-                        if session.isTimerActive {
-                            Circle()
-                                .fill(.red)
-                                .frame(width: 4, height: 4)
-                        }
-                        
-                        if session.isTimerActive, let startDate = session.timerStartDate {
-                            // Show live elapsed timer counting up (same as Live Activity)
-                            let effectiveStart = startDate.addingTimeInterval(-session.elapsedTime)
-                            Text(timerInterval: effectiveStart...Date.distantFuture, countsDown: false)
-                                .font(.caption2)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(.secondary)
-                                .monospacedDigit()
-                        } else {
-                            Text(session.formattedTime)
-                                .font(.caption2)
-                                .fontWeight(.semibold)
-                                .foregroundStyle(.secondary)
-                        }
-                        
-                        Spacer(minLength: 0)
-                    }
-                }
-                .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            
-            // Action button - play/stop for trackable sessions, pencil for manual-only
-            if session.isPlaceholder {
-                // No session materialised yet: the button opens the app, which creates it.
-                Link(destination: URL(string: "momentum://goal/\(session.id.uuidString)")!) {
-                    Image(systemName: "play.circle.fill")
-                        .foregroundStyle(session.theme.color(for: colorScheme))
-                }
-            } else if session.isHealthKitSynced && !session.supportsWrite {
-                // Read-only HealthKit: Show pencil icon (opens app for manual entry)
-                Link(destination: URL(string: "momentum://goal/\(session.id.uuidString)")!) {
-                    Image(systemName: "pencil.circle.fill")
-                        .foregroundStyle(session.theme.color(for: colorScheme))
-                }
-                .opacity(0.6)
-            } else {
-                // Regular or writable HealthKit: Show play/stop button
-                Button(intent: ToggleTimerIntent(sessionID: session.id.uuidString, dayID: session.dayID)) {
-                    Image(systemName: session.isTimerActive ? "stop.circle.fill" : "play.circle.fill")
-                        .foregroundStyle(session.theme.color(for: colorScheme))
-                }
-                .buttonStyle(.plain)
-            }
-        }
-        .padding(8)
-        .background {
-            RoundedRectangle(cornerRadius: 12)
-                .fill(.ultraThinMaterial)
-        }
-
-    }
-}
-
-// MARK: - Large Widget
+// MARK: Large — header, hero, rows
 
 struct LargeWidgetView: View {
     let entry: Provider.Entry
-    @Environment(\.colorScheme) private var colorScheme
-    
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
-            
-            if entry.recommendations.isEmpty {
-                ContentUnavailableView {
-                    Label("No Goals", systemImage: "target")
-                } description: {
-                    Text("Create goals to see recommendations")
-                }
-            } else {
-                ForEach(entry.recommendations) { session in
-                    Link(destination: URL(string: "momentum://goal/\(session.id.uuidString)")!) {
-                        HStack(spacing: 12) {
-                            // Play/Stop Button
-                            let playStop = ZStack {
-                                Circle()
-                                    .fill(session.theme.color(for: colorScheme))
-                                    .frame(width: 44, height: 44)
-
-                                Image(systemName: session.isTimerActive ? "stop.fill" : "play.fill")
-                                    .font(.title3)
-                                    .foregroundStyle(.white)
-                            }
-
-                            if session.isPlaceholder {
-                                // No session yet: let the enclosing Link open the app.
-                                playStop
-                            } else {
-                                Button(intent: ToggleTimerIntent(sessionID: session.id.uuidString, dayID: session.dayID)) {
-                                    playStop
-                                }
-                                .buttonStyle(.plain)
-                            }
-
-                            VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text(session.title)
-                                    .font(.headline)
-                                
-                                Spacer()
-                                
-                                if session.hasMetTarget {
-                                    Image(systemName: "checkmark.circle.fill")
-                                        .foregroundStyle(.green)
-                                }
-                            }
-                            
-                            HStack {
-                                if session.isTimerActive {
-                                    HStack(spacing: 4) {
-                                        Circle()
-                                            .fill(.red)
-                                            .frame(width: 8, height: 8)
-                                        
-                                        if let startDate = session.timerStartDate {
-                                            // Show live elapsed timer counting up (same as Live Activity)
-                                            let effectiveStart = startDate.addingTimeInterval(-session.elapsedTime)
-                                            Text(timerInterval: effectiveStart...Date.distantFuture, countsDown: false)
-                                                .font(.subheadline)
-                                                .foregroundStyle(.red)
-                                                .monospacedDigit()
-                                        } else {
-                                            Text("Recording")
-                                                .font(.subheadline)
-                                                .foregroundStyle(.red)
-                                        }
-                                    }
-                                } else {
-                                    Text(session.formattedTime)
-                                        .font(.subheadline)
-                                        .foregroundStyle(.secondary)
-                                }
-                                
-                                Spacer()
-                                
-                                // Progress bar
-                                GeometryReader { geometry in
-                                    ZStack(alignment: .leading) {
-                                        Rectangle()
-                                            .fill(session.theme.color(for: colorScheme).opacity(0.2))
-                                        
-                                        Rectangle()
-                                            .fill(session.theme.color(for: colorScheme))
-                                            .frame(width: geometry.size.width * session.progress)
-                                    }
-                                }
-                                .frame(height: 4)
-                                .cornerRadius(2)
-                            }
-                        }
-                        }
-                        .padding()
-                        .background(session.theme.color(for: colorScheme).opacity(0.1))
-                        .cornerRadius(12)
-                    }
-                }
+        let items = entry.recommendations
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("TODAY")
+                    .font(Glow.label(10.5))
+                    .tracking(1.4)
+                    .foregroundStyle(Glow.inkSoft)
+                Spacer()
+                Text(summary(left: items.count, done: entry.doneCount))
+                    .font(Glow.body(11.5, weight: .bold))
+                    .foregroundStyle(Glow.inkSoft)
             }
-            
-            Spacer()
+            .padding(.horizontal, 4)
+
+            if let first = items.first {
+                Link(destination: first.url) {
+                    WidgetHero(item: first, titleSize: 18, playSize: 40)
+                        .padding(14)
+                        .frame(maxWidth: .infinity, alignment: .topLeading)
+                        .frame(height: 128)
+                        .background(first.theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                ForEach(items.dropFirst().prefix(4)) { item in
+                    Link(destination: item.url) { WidgetRow(item: item).frame(maxHeight: 50) }
+                }
+                Spacer(minLength: 0)
+            } else {
+                WidgetAllDone(doneCount: entry.doneCount)
+            }
         }
         .padding(12)
+        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
+    }
+
+    private func summary(left: Int, done: Int) -> String {
+        switch (left, done) {
+        case (0, _): ""
+        case (_, 0): "\(left) to go"
+        default: "\(left) to go · \(done) done"
+        }
     }
 }
 
@@ -643,176 +598,45 @@ struct MomentumWidget: Widget {
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: ConfigurationAppIntent.self, provider: Provider()) { entry in
             MomentumWidgetEntryView(entry: entry)
-                .containerBackground(.fill.tertiary, for: .widget)
         }
         .configurationDisplayName("Momentum")
-        .description("See your top recommended goals right now")
+        .description("What's next today, in the order Today shows it.")
         .supportedFamilies([.systemSmall, .systemMedium, .systemLarge])
         .contentMarginsDisabled()
     }
 }
 
+// MARK: - Previews
+
+private extension WidgetItem {
+    static func sample(_ title: String, _ theme: GlowTheme, line: String, fraction: Double, behind: Bool = false) -> WidgetItem {
+        WidgetItem(id: UUID(), dayID: "2026-12-03", title: title, theme: theme, symbol: theme.symbol, line: line,
+                   fraction: fraction, isTick: false, isBehind: behind, isTimerActive: false, timerStartDate: nil,
+                   elapsedTime: 0, opensApp: false)
+    }
+    static let samples: [WidgetItem] = [
+        .sample("Deep work block", .focus, line: "20 of 90 min today", fraction: 0.22, behind: true),
+        .sample("Spanish practice", .learn, line: "0 of 15 min today", fraction: 0),
+        .sample("Evening walk", .move, line: "12 of 30 min today", fraction: 0.4),
+        .sample("Meditate", .meditate, line: "2 of 5 this week", fraction: 0.4),
+        .sample("Guitar", .create, line: "0 of 20 min today", fraction: 0),
+    ]
+}
+
 #Preview(as: .systemSmall) {
     MomentumWidget()
 } timeline: {
-    SimpleEntry(date: .now, recommendations: [
-        RecommendedSession(
-            id: UUID(),
-            title: "Reading",
-            theme: ThemeStore.resolve(for: "palette_17"),
-            progress: 0.5,
-            formattedTime: "15m / 30m",
-            hasMetTarget: false,
-            dayID: "2026-02-02",
-            isTimerActive: false,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: nil as Date?,
-            elapsedTime: 900,
-            dailyTarget: 1800
-        ),
-        RecommendedSession(
-            id: UUID(),
-            title: "Exercise",
-            theme: ThemeStore.resolve(for: "palette_01"),
-            progress: 0.75,
-            formattedTime: "20m / 25m",
-            hasMetTarget: false,
-            dayID: "2026-02-02",
-            isTimerActive: false,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: nil,
-            elapsedTime: 1200,
-            dailyTarget: 1500
-        ),
-//        RecommendedSession(
-//            id: UUID(),
-//            title: "Meditation",
-//            theme: ThemeStore.resolve(for: "palette_16"),
-//            progress: 1.0,
-//            formattedTime: "10m / 10m",
-//            hasMetTarget: true,
-//            dayID: "2026-02-02",
-//            isTimerActive: false,
-//            isHealthKitSynced: false,
-//            supportsWrite: true,
-//            isPinned: false,
-//            timerStartDate: nil,
-//            elapsedTime: 600,
-//            dailyTarget: 600
-//        )
-    ], configuration: ConfigurationAppIntent())
+    SimpleEntry(date: .now, recommendations: WidgetItem.samples, configuration: ConfigurationAppIntent())
 }
 
 #Preview(as: .systemMedium) {
     MomentumWidget()
 } timeline: {
-    SimpleEntry(date: .now, recommendations: [
-        RecommendedSession(
-            id: UUID(),
-            title: "Reading",
-            theme: ThemeStore.resolve(for: "palette_17"),
-            progress: 0.5,
-            formattedTime: "15m / 30m",
-            hasMetTarget: false,
-            dayID: "2026-02-02",
-            isTimerActive: true,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: Date().addingTimeInterval(-900),
-            elapsedTime: 900,
-            dailyTarget: 1800
-        ),
-        RecommendedSession(
-            id: UUID(),
-            title: "Exercise",
-            theme: ThemeStore.resolve(for: "palette_01"),
-            progress: 0.75,
-            formattedTime: "20m / 25m",
-            hasMetTarget: false,
-            dayID: "2026-02-02",
-            isTimerActive: false,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: nil,
-            elapsedTime: 1200,
-            dailyTarget: 1500
-        ),
-        RecommendedSession(
-            id: UUID(),
-            title: "Meditation",
-            theme: ThemeStore.resolve(for: "palette_16"),
-            progress: 1.0,
-            formattedTime: "10m / 10m",
-            hasMetTarget: true,
-            dayID: "2026-02-02",
-            isTimerActive: false,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: nil,
-            elapsedTime: 600,
-            dailyTarget: 600
-        )
-    ], configuration: ConfigurationAppIntent())
-}
-#Preview(as: .systemMedium) {
-    MomentumWidget()
-} timeline: {
-    SimpleEntry(date: .now, recommendations: [
-        RecommendedSession(
-            id: UUID(),
-            title: "Reading",
-            theme: ThemeStore.resolve(for: "palette_17"),
-            progress: 0.5,
-            formattedTime: "15m / 30m",
-            hasMetTarget: false,
-            dayID: "2026-02-02",
-            isTimerActive: false,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: nil,
-            elapsedTime: 900,
-            dailyTarget: 1800
-        ),
-        RecommendedSession(
-            id: UUID(),
-            title: "Exercise",
-            theme: ThemeStore.resolve(for: "palette_01"),
-            progress: 0.75,
-            formattedTime: "20m / 25m",
-            hasMetTarget: false,
-            dayID: "2026-02-02",
-            isTimerActive: true,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: Date().addingTimeInterval(-1200),
-            elapsedTime: 1200,
-            dailyTarget: 1500
-        ),
-        RecommendedSession(
-            id: UUID(),
-            title: "Meditation",
-            theme: ThemeStore.resolve(for: "palette_16"),
-            progress: 1.0,
-            formattedTime: "10m / 10m",
-            hasMetTarget: true,
-            dayID: "2026-02-02",
-            isTimerActive: false,
-            isHealthKitSynced: false,
-            supportsWrite: true,
-            isPinned: false,
-            timerStartDate: nil,
-            elapsedTime: 600,
-            dailyTarget: 600
-        )
-    ], configuration: ConfigurationAppIntent())
+    SimpleEntry(date: .now, recommendations: WidgetItem.samples, configuration: ConfigurationAppIntent())
 }
 
+#Preview(as: .systemLarge) {
+    MomentumWidget()
+} timeline: {
+    SimpleEntry(date: .now, recommendations: WidgetItem.samples, configuration: ConfigurationAppIntent())
+}

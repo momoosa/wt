@@ -445,6 +445,26 @@ private struct TodaySnapshot {
             nextUp = (session.title, waitingReasons[first])
         }
         activeMomentName = moments.first { $0.isActive(in: context) }?.name
+
+        // The widget mirrors this list (README §4 look, Today's order).
+        var styles: [String: WidgetTodaySnapshot.Style] = [:]
+        for session in sessions {
+            guard let goal = session.goal else { continue }
+            styles[goal.id.uuidString] = .init(theme: goal.glowTheme.rawValue, symbol: goal.glowSymbol)
+        }
+        let widgetItems = (ranked + waiting).compactMap { session -> WidgetTodaySnapshot.Item? in
+            guard let goal = session.goal else { return nil }
+            let s = status[session.id]
+            return WidgetTodaySnapshot.Item(
+                goalID: goal.id.uuidString, sessionID: session.id.uuidString, title: session.title,
+                theme: goal.glowTheme.rawValue, symbol: goal.glowSymbol,
+                line: s?.today?.line ?? s?.short ?? session.v2LengthText ?? "",
+                fraction: s?.today?.fraction ?? s?.fraction ?? 0,
+                isTick: s?.isTick == true, isBehind: s?.isBehind == true,
+                fitsNow: top.contains(session.id))
+        }
+        WidgetTodaySnapshot(dayID: now.yearMonthDayID(with: .current), items: widgetItems,
+                            styles: styles, doneCount: done.count).publish()
     }
 }
 
