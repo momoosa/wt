@@ -148,7 +148,7 @@ private struct WelcomeV2: View {
             .padding(.bottom, 14)
         }
         .foregroundStyle(.white)
-        .background(Glow.ink.ignoresSafeArea())
+        .background(Color(glowHex: 0x1C1C1E).ignoresSafeArea())   // welcome is always dark
     }
 
     private func rail(_ items: [OnboardingSuggestion], offset: CGFloat, row: Int) -> some View {
@@ -248,7 +248,7 @@ private struct IntroPagerV2: View {
                     .clipShape(RoundedRectangle(cornerRadius: rect.radius * min(sx, sy), style: .continuous))
                     .overlay(
                         RoundedRectangle(cornerRadius: rect.radius * min(sx, sy), style: .continuous)
-                            .strokeBorder(Glow.ink, lineWidth: max(0, (pos - 3)) * 7)
+                            .strokeBorder(Color(glowHex: 0x1C1C1E), lineWidth: max(0, (pos - 3)) * 7)
                     )
                     .shadow(color: Glow.heroShadow, radius: 20, y: 14)
                     .rotationEffect(.degrees(rect.rot))
@@ -258,7 +258,7 @@ private struct IntroPagerV2: View {
                     HStack {
                         Button(action: { position < 0.5 ? onBack() : go(to: Int(position.rounded()) - 1) }) {
                             Image(systemName: "chevron.left").font(.system(size: 16, weight: .bold))
-                                .frame(width: 40, height: 40).background(.white.opacity(0.6), in: Circle())
+                                .frame(width: 40, height: 40).background(Glow.frost, in: Circle())
                         }
                         Spacer()
                         Button("Skip", action: onDone).font(Glow.body(15, weight: .bold))
@@ -298,7 +298,7 @@ private struct IntroPagerV2: View {
                         } label: {
                             Text(position >= CGFloat(pages - 1) - 0.01 ? (carried.map { "Plan my \($0.name.lowercased()) week" } ?? "Get started") : "Next")
                                 .font(Glow.body(15, weight: .heavy))
-                                .foregroundStyle(.white)
+                                .foregroundStyle(Glow.onInk)
                                 .padding(.horizontal, 22).padding(.vertical, 14)
                                 .background(Glow.ink, in: Capsule())
                         }
@@ -334,7 +334,7 @@ private struct IntroPagerV2: View {
     @ViewBuilder
     private func heroCard(pos: CGFloat) -> some View {
         ZStack {
-            Color.white
+            Glow.card
             layer(0, pos) { MissedList() }
             layer(1, pos) { WeeklyGoalCard(goal: carried) }
             layer(2, pos) { ReplanWeek() }
@@ -364,9 +364,9 @@ private struct IntroPagerV2: View {
                     let speed: CGFloat = k == 0 ? 1.6 : 2.2
                     Text(c.0)
                         .font(Glow.body(12.5, weight: .heavy))
-                        .foregroundStyle(c.4 ? .white : Glow.ink)
+                        .foregroundStyle(c.4 ? Glow.onInk : Glow.ink)
                         .padding(.horizontal, 12).padding(.vertical, 8)
-                        .background(c.4 ? AnyShapeStyle(Glow.bad) : AnyShapeStyle(Color.white), in: Capsule())
+                        .background(c.4 ? AnyShapeStyle(Glow.bad) : AnyShapeStyle(Glow.card), in: Capsule())
                         .shadow(color: Glow.cardShadow, radius: 4, y: 2)
                         .rotationEffect(.degrees(c.3 + Double(d) * 12))
                         .position(x: (c.1 - d * 160 * speed) * sx, y: (c.2 + d * 60) * sy)
@@ -501,11 +501,15 @@ private struct RankingPhone: View {
     let carried: OnboardingSuggestion?
 
     private var trio: [(String, GlowTheme, Bool)] {
-        [("Morning run", .move, false), ("Guitar practice", .create, false), ("Kitchen ten minutes", .chores, false)]
-            .enumerated().map { i, g in
-                if i == 0, let c = carried { return (c.name, c.theme, true) }
-                return g
-            }
+        let base: [(String, GlowTheme, Bool)] = [
+            ("Morning run", .move, false),
+            ("Guitar practice", .create, false),
+            ("Kitchen ten minutes", .chores, false),
+        ]
+        return base.enumerated().map { i, g in
+            if i == 0, let c = carried { return (c.name, c.theme, true) }
+            return g
+        }
     }
 
     var body: some View {
@@ -599,7 +603,7 @@ private struct SetupV2: View {
                 Button(action: next) {
                     Text(ctaTitle)
                         .font(Glow.body(16, weight: .heavy))
-                        .foregroundStyle(.white)
+                        .foregroundStyle(step == total - 1 ? Color.white : Glow.onInk)
                         .padding(.horizontal, 26).padding(.vertical, 15)
                         .background(step == total - 1 ? AnyShapeStyle(Glow.accent) : AnyShapeStyle(Glow.ink), in: Capsule())
                 }
@@ -653,7 +657,7 @@ private struct SetupV2: View {
             FlowLayoutV2(spacing: 8) {
                 ForEach(OnboardingSuggestion.rails.flatMap { $0 }) { s in
                     Button { title = s.name; timesPerWeek = s.sessions; minutes = max(5, s.minutesPerWeek / s.sessions) } label: {
-                        GlowChip(text: s.name, systemImage: s.theme.symbol, foreground: s.theme.ink, background: s.theme.tint)
+                        GlowChip(text: s.name, systemImage: s.theme.symbol, foreground: s.theme.accent, background: s.theme.tint)
                     }
                     .buttonStyle(.plain)
                 }
@@ -737,17 +741,17 @@ private struct SetupV2: View {
 
     private func perm(_ title: String, _ symbol: String, _ reason: String, _ example: String, _ on: Binding<Bool>) -> some View {
         HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 15, weight: .bold))
+            Image(systemName: symbol).font(.system(size: 15, weight: .bold)).foregroundStyle(theme.accent)
                 .frame(width: 34, height: 34).background(theme.tint, in: Circle())
             VStack(alignment: .leading, spacing: 3) {
                 Text(title).font(Glow.body(15, weight: .bold))
                 Text(reason).font(Glow.body(12.5)).foregroundStyle(Glow.inkSoft)
                 Text(example).font(Glow.body(12.5, weight: .bold))
                     .strikethrough(!on.wrappedValue)
-                    .foregroundStyle(on.wrappedValue ? theme.ink : Glow.inkDim)
+                    .foregroundStyle(on.wrappedValue ? theme.accent : Glow.inkDim)
             }
             Spacer()
-            Toggle(title, isOn: on).labelsHidden().tint(theme.ink)
+            Toggle(title, isOn: on).labelsHidden().tint(theme.control)
         }
         .padding(14)
         .glowCard(radius: 16)
@@ -781,7 +785,7 @@ private struct SetupV2: View {
                         Text(m.summary).font(Glow.body(12.5)).foregroundStyle(Glow.inkSoft)
                     }
                     Spacer()
-                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.ink)
+                    Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent)
                 }
                 .padding(14)
                 .glowCard(radius: 16)

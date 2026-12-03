@@ -216,6 +216,9 @@ struct ContentView: View {
         // v2 layer — every hook is a no-op while the v2 design is off
         .fullScreenCover(isPresented: $v2.showRecap) { v2RecapCover }
         .fullScreenCover(isPresented: $v2.showOnboarding) { v2OnboardingCover }
+        .fullScreenCover(isPresented: $v2.showTriage) {
+            FocusTriageView(goals: goals) { v2.showTriage = false }
+        }
         .onChange(of: v2ActiveKey) { _, _ in v2SessionChanged() }
         .onChange(of: useV2Design) { _, on in
             if on { v2OnAppear() } else { PairedAppsManager.shared.lockAll() }
@@ -226,7 +229,9 @@ struct ContentView: View {
         // slot (iOS 26) so they sit cleanly above the tab bar instead of floating
         // over it. Extracted to BottomAccessoryBarView so timer ticks only re-render
         // this subtree.
-        .tabViewBottomAccessory {
+        // Only claim the accessory slot when there's something in it — otherwise
+        // the tab bar shows an empty glass bar above itself.
+        .tabViewBottomAccessory(isEnabled: showsBottomAccessory) {
             BottomAccessoryBarView(
                 sessions: sessions,
                 timerManager: timerManager,
@@ -293,6 +298,8 @@ struct ContentView: View {
         }
         .onChange(of: goals) { old, new in
             handleGoalsChange(old: old, new: new)
+            // A goal was added: maybe the week no longer fits (README §18.3).
+            if new.count > old.count { v2CheckTriage() }
             goalStore.goals = new
             recomputeSections()
             regenerateWeeklyPlan()
@@ -334,6 +341,9 @@ struct ContentView: View {
                     .zoom(sourceID: goalEditorSourceID, in: animation)
                 )
         }
+        .sheet(item: $v2.goalEditor) { request in
+            GoalEditorV2Flow(goal: request.goal, goals: goals)
+        }
         .sheet(isPresented: $navigation.showAllGoals) {
             allGoalsSheet
         }
@@ -344,6 +354,8 @@ struct ContentView: View {
             }
         }) {
             nowPlayingView
+                // Lets the app show through while Now playing is dragged down to dismiss.
+                .presentationBackground(.clear)
         }
         .sheet(item: $navigation.celebrationData) { data in
             if useV2Design {
@@ -438,6 +450,12 @@ struct ContentView: View {
     
     // MARK: - Mini Player Session
     
+    /// Mini player (when Now playing isn't open) or the classic plan button.
+    private var showsBottomAccessory: Bool {
+        (miniPlayerSession != nil && !navigation.showNowPlaying)
+            || (!useV2Design && navigation.selectedTab == .home && !cachedFilteredSessions.isEmpty)
+    }
+
     private var miniPlayerSession: (GoalSession, ActiveSessionDetails)? {
         guard let timerManager,
               let activeSession = timerManager.activeSession,

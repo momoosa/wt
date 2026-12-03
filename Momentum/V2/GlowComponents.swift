@@ -18,7 +18,17 @@ struct GlowPlayButton: View {
     var style: Style = .solid
     var size: CGFloat = 44
     var isRunning = false
+    /// Logged with ✓ instead of a timer (README §17.5).
+    var isTick = false
+    /// 0…1 — draws a progress ring inside a `.gradient` button's fill (rows on cards).
+    var progress: Double? = nil
     let action: () -> Void
+
+    private var ringWidth: CGFloat { size > 40 ? 3 : 2.5 }
+    /// From the edge to the middle of the ring: clear of the white rim.
+    private var ringInset: CGFloat { (size > 40 ? 3 : 2) + size * 0.1 }
+
+    private var symbol: String { isTick ? "checkmark" : (isRunning ? "pause.fill" : "play.fill") }
 
     var body: some View {
         Button(action: action) {
@@ -29,19 +39,36 @@ struct GlowPlayButton: View {
                 case .gradient:
                     Circle()
                         .fill(theme.gradient)
-                        .overlay(Circle().strokeBorder(.white, lineWidth: size > 40 ? 3 : 2))
+                        .overlay(Circle().strokeBorder(Glow.card, lineWidth: size > 40 ? 3 : 2))
                         .shadow(color: Glow.cardShadow, radius: 3, y: 1)
+                    if let progress {
+                        // The progress ring sits inside the fill, around the symbol.
+                        Circle()
+                            .stroke(theme.ink.opacity(0.14), lineWidth: ringWidth)
+                            .padding(ringInset)
+                        // No arc at 0% — a round cap on an empty trim draws a stray dot.
+                        if progress > 0 {
+                            Circle()
+                                .trim(from: 0, to: min(progress, 1))
+                                .stroke(theme.ink, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
+                                .rotationEffect(.degrees(-90))
+                                .padding(ringInset)
+                                .animation(.smooth, value: progress)
+                        }
+                    }
                 }
-                Image(systemName: isRunning ? "pause.fill" : "play.fill")
-                    .font(.system(size: size * 0.36, weight: .black))
+                Image(systemName: symbol)
+                    .font(.system(size: size * (progress == nil ? 0.36 : 0.3), weight: .black))
                     .foregroundStyle(style == .solid ? Color.white : theme.ink)
-                    .offset(x: isRunning ? 0 : size * 0.04)
+                    .offset(x: isRunning || isTick ? 0 : size * 0.04)
+                    .contentTransition(.symbolEffect(.replace))
             }
             .frame(width: size, height: size)
             .contentShape(Circle())
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(isRunning ? "Pause" : "Start")
+        .accessibilityLabel(isTick ? "Log it" : (isRunning ? "Pause" : "Start"))
+        .accessibilityValue(progress.map { "\(Int((min(max($0, 0), 1) * 100).rounded())) percent" } ?? "")
     }
 }
 
@@ -56,9 +83,23 @@ struct CatchUpTag: View {
             .tracking(1)
             .padding(.horizontal, 6)
             .padding(.vertical, 3)
-            .foregroundStyle(onGradient ? Glow.bad : .white)
+            // On a gradient the pill is always light, so the red stays the light-mode red.
+            .foregroundStyle(onGradient ? Color(glowHex: 0xC0392B) : Glow.onInk)
             .background(onGradient ? Color.white.opacity(0.85) : Glow.bad, in: Capsule())
             .accessibilityLabel("Behind this week")
+    }
+}
+
+extension CatchUpTag {
+    /// Critical fixed-time goals on a card (scenario 9).
+    static var important: some View {
+        Text("IMPORTANT")
+            .font(Glow.label(9))
+            .tracking(1)
+            .padding(.horizontal, 6)
+            .padding(.vertical, 3)
+            .foregroundStyle(Glow.onInk)
+            .background(Glow.bad, in: Capsule())
     }
 }
 
@@ -127,7 +168,7 @@ struct GlowGlyphTile: View {
     var body: some View {
         Image(systemName: symbol)
             .font(.system(size: size * 0.45, weight: .bold))
-            .foregroundStyle(theme.ink)
+            .foregroundStyle(onGradient ? theme.ink : theme.accent)
             .frame(width: size, height: size)
             .background(onGradient ? Color.white.opacity(0.55) : theme.tint,
                         in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
@@ -137,8 +178,21 @@ struct GlowGlyphTile: View {
 // MARK: - Card container
 
 extension View {
-    func glowCard(radius: CGFloat = 18, fill: AnyShapeStyle = AnyShapeStyle(Color.white)) -> some View {
+    func glowCard(radius: CGFloat = 18, fill: AnyShapeStyle = AnyShapeStyle(Glow.card)) -> some View {
         background(fill, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .shadow(color: Glow.cardShadow, radius: 3, y: 1)
+    }
+
+    /// Marks this card as the source of a zoom navigation transition into its detail
+    /// screen, clipped to the card's corner radius. No-op when `namespace` is nil.
+    @ViewBuilder
+    func glowZoomSource(id: some Hashable, in namespace: Namespace.ID?, radius: CGFloat) -> some View {
+        if let namespace {
+            matchedTransitionSource(id: id, in: namespace) { source in
+                source.clipShape(RoundedRectangle(cornerRadius: radius, style: .continuous))
+            }
+        } else {
+            self
+        }
     }
 }

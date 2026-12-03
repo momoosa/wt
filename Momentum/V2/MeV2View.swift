@@ -67,7 +67,7 @@ struct MeV2View: View {
                     .font(Glow.body(13)).foregroundStyle(Glow.inkSoft)
                     .padding(14)
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .glowCard(fill: AnyShapeStyle(Color.white.opacity(0.6)))
+                    .glowCard(fill: AnyShapeStyle(Glow.card.opacity(0.6)))
 
                 VStack(spacing: 0) {
                     row("All settings", "gearshape.fill", action: onOpenAllSettings)

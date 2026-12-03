@@ -163,7 +163,7 @@ struct PairedAppsView: View {
                             }
                             Spacer()
                             Image(systemName: manager.unlockedTheme == theme ? "lock.open.fill" : "lock.fill")
-                                .foregroundStyle(manager.hasPairing(for: theme) ? theme.ink : Glow.inkDim)
+                                .foregroundStyle(manager.hasPairing(for: theme) ? theme.accent : Glow.inkDim)
                         }
                     }
                     .disabled(!screenTime.isAuthorized)

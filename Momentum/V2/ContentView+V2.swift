@@ -24,6 +24,10 @@ final class V2UIState {
     /// Goals tab has its own stack.
     var goalsTabSession: GoalSession?
     var goalsTabClassic: GoalSession?
+    /// Goal editor v2 (README §17) — create or edit.
+    var goalEditor: GoalEditorV2Request?
+    /// Focus triage (README §18.3).
+    var showTriage = false
 }
 
 extension ContentView {
@@ -42,9 +46,10 @@ extension ContentView {
             onPlay: { session in handleV2Play(session) },
             onOpen: { session in navigation.selectedSession = session },
             onPlanner: { navigation.showPlannerSheet = true },
-            onNewGoal: { goalEditorViewModel = GoalEditorViewModel() },
+            onNewGoal: { v2.goalEditor = GoalEditorV2Request(goal: nil) },
             onOpenRecap: { v2.showRecap = true },
-            onCloseRecap: { withAnimation { v2.bannerVisible = false } }
+            onCloseRecap: { withAnimation { v2.bannerVisible = false } },
+            zoomNamespace: animation
         )
         .navigationDestination(item: $navigation.selectedSession) { session in
             v2GoalDetail(session, onAllDetails: { v2.classicDetail = session })
@@ -61,7 +66,9 @@ extension ContentView {
             activeSessionID: timerManager?.activeSession?.id,
             onPlay: { session in handleV2Play(session) },
             onOpen: { session in v2.goalsTabSession = session },
-            onNewGoal: { goalEditorViewModel = GoalEditorViewModel() }
+            onNewGoal: { v2.goalEditor = GoalEditorV2Request(goal: nil) },
+            zoomNamespace: animation,
+            onRebalance: { v2.showTriage = true }
         )
         .navigationDestination(item: $v2.goalsTabSession) { session in
             v2GoalDetail(session, onAllDetails: { v2.goalsTabClassic = session })
@@ -72,7 +79,8 @@ extension ContentView {
     }
 
     var statsV2Content: some View {
-        StatsV2View(goals: goals)
+        // README §18.8: totals include focus + ticking over; resting is left out.
+        StatsV2View(goals: goals.filter { $0.focusState != .resting })
     }
 
     var meV2Content: some View {
@@ -100,10 +108,19 @@ extension ContentView {
                     navigation.selectedSession = nil
                     v2.goalsTabSession = nil
                 },
-                onEdit: { goalEditorViewModel = GoalEditorViewModel(existingGoal: goal) },
+                onEdit: {
+                    // The v2 editor covers time goals; steps / kcal / screen-time goals keep the classic one.
+                    if goal.targetUnit == .seconds {
+                        v2.goalEditor = GoalEditorV2Request(goal: goal)
+                    } else {
+                        goalEditorViewModel = GoalEditorViewModel(existingGoal: goal)
+                    }
+                },
                 onAllDetails: onAllDetails
             )
             .environment(goalStore)
+            // Zoom in from the tapped card (Today) or row (Goals tab).
+            .navigationTransition(.zoom(sourceID: session.id, in: animation))
         }
     }
 
@@ -130,6 +147,15 @@ extension ContentView {
 
     /// Play on any v2 card: start (or pause) via the existing handler, then open Now playing.
     func handleV2Play(_ session: GoalSession) {
+        // Tick goals log with ✓ — no timer, no Now playing (README §17.5).
+        if let goal = session.goal, goal.isTickGoal {
+            NudgeLedger.shared.resolve(goalID: goal.id, outcome: .started)
+            V2Tick.log(session, context: modelContext)
+            UINotificationFeedbackGenerator().notificationOccurred(.success)
+            NotificationCenter.default.post(name: NSNotification.Name("ShowToast"),
+                                            object: "\(goal.title) · \(goal.cardStatus().line)")
+            return
+        }
         let wasRunning = timerManager?.activeSession?.id == session.id
         if let goalID = session.goal?.id { NudgeLedger.shared.resolve(goalID: goalID, outcome: .started) }
         handleTimerToggle(for: session)
@@ -218,6 +244,19 @@ extension ContentView {
             }
         }
         v2BecameActive()
+        v2CheckTriage()
+    }
+
+    /// README §18.3 — offer triage once when the goals ask far more than the week had
+    /// (≥ 8 active goals and everything-in-focus > 1.5 × free time).
+    func v2CheckTriage() {
+        guard useV2Design, !FocusStore.shared.triageDone, !v2.showOnboarding else { return }
+        let active = goals.filter { $0.status == .active }
+        CapacityModel.shared.refresh()
+        let candidates = active.map { $0.focusCandidate() }
+        if FocusPlanner.needsTriage(candidates, freeMinutes: CapacityModel.shared.freeMinutes) {
+            v2.showTriage = true
+        }
     }
 
     func v2BecameActive() {

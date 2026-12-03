@@ -11,10 +11,22 @@ import Foundation
 import UserNotifications
 import MomentumKit
 
+/// Each goal's promoted weekdays, refreshed whenever Today works out its list,
+/// so nudges scheduled from elsewhere (only a goal ID in hand) can respect them.
+@MainActor
+enum MomentPromotion {
+    static var days: [UUID: Set<Int>] = [:]
+}
+
 enum V2NotificationGate {
     /// Returns false when the policy says no. No-op (true) when v2 is off.
     static func shouldSchedule(goalID: UUID?, at date: Date, kind: NudgeKind = .moment, gapStart: Date? = nil) -> Bool {
         guard V2Settings.isEnabled else { return true }
+        // README §18.8: nudges are for focus goals (and critical ones) only.
+        guard FocusStore.shared.allowsNudges(goalID: goalID) else { return false }
+        // Promoted on certain days only (a weekend moment): quiet on the others.
+        if let goalID, let days = MomentPromotion.days[goalID],
+           !days.contains(Calendar.current.component(.weekday, from: date)) { return false }
         NudgeLedger.shared.expireStale()
         let policy = NotificationPolicy(budget: V2Settings.budget)
         let request = NotificationPolicy.Request(

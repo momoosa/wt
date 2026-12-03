@@ -92,7 +92,7 @@ struct SessionCompleteV2View: View {
             Button(action: onDismiss) {
                 Text("Back to Today")
                     .font(Glow.body(15, weight: .heavy))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Glow.onInk)
                     .frame(maxWidth: .infinity, minHeight: 52)
                     .background(Glow.ink, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
             }
@@ -106,7 +106,6 @@ struct SessionCompleteV2View: View {
     private var subtitle: String {
         let minutes = Int((data.sessionDuration / 60).rounded())
         guard let goal else { return "+\(minutes) min" }
-        let pace = goal.weeklyPace()
-        return "+\(minutes) min · \(pace.summary) this week"
+        return "+\(minutes) min · \(goal.cardStatus().line)"
     }
 }

@@ -11,6 +11,7 @@
 //
 
 import SwiftUI
+import SwiftData
 import MomentumKit
 
 struct NowPlayingV2View: View {
@@ -23,11 +24,33 @@ struct NowPlayingV2View: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var showList = false
+    /// The user's explicit ring/list choice; nil means use the default.
+    @State private var listOverride: Bool?
+    /// Swipe down to minimise.
+    @State private var dragOffset: CGFloat = 0
+    @Query private var allGoals: [Goal]
+
+    /// Goals offered by "while I'm doing {this goal}" moments (README §19.7) —
+    /// shown as a quiet "Pair with" hint, never a nudge.
+    private var pairings: [Goal] {
+        guard let id = session.goal?.id else { return [] }
+        var ids = Set<UUID>()
+        var themes = Set<MomentTheme>()
+        for m in MomentStore.shared.moments where m.isEnabled {
+            guard m.conditions.contains(where: { if case .duringGoal(let g) = $0 { g == id } else { false } }) else { continue }
+            ids.formUnion(m.includedGoals.subtracting(m.excludedGoals))
+            themes.formUnion(m.includedThemes)
+        }
+        return allGoals.filter { g in
+            g.id != id && g.status == .active && (ids.contains(g.id) || themes.contains(g.glowTheme.momentTheme))
+        }
+    }
     @Namespace private var ringSpace
 
     private var theme: GlowTheme { session.glowTheme }
     private var hasIntervals: Bool { intervalTimer.totalIntervals > 0 }
+    /// With intervals, open on the minimised ring + setlist by default.
+    private var showList: Bool { listOverride ?? hasIntervals }
     private var target: TimeInterval {
         activeSessionDetails.dailyTarget > 0 ? activeSessionDetails.dailyTarget : session.unifiedTargetValue
     }
@@ -52,11 +75,15 @@ struct NowPlayingV2View: View {
                             .onTapGesture { if hasIntervals { toggleList() } }
                         Spacer(minLength: 12)
                         if hasIntervals, let name = intervalTimer.currentIntervalName {
-                            Text("Now: \(name) · \(Self.clock(TimeInterval(intervalTimer.secondsRemaining))) left")
+                            Text(intervalTimer.currentInterval?.repsTarget.map { "Now: \(name) · \(Self.reps($0))" }
+                                 ?? "Now: \(name) · \(Self.clock(TimeInterval(intervalTimer.secondsRemaining))) left")
                                 .font(Glow.body(14, weight: .bold))
                                 .foregroundStyle(theme.ink.opacity(0.8))
                                 .padding(.bottom, 12)
                         }
+                    }
+                    if let pair = pairings.first {
+                        pairPill(pair).padding(.bottom, 10)
                     }
                     controls
                     if session.goal?.screenTimeBlockingEnabled == true {
@@ -68,14 +95,59 @@ struct NowPlayingV2View: View {
             }
         }
         .foregroundStyle(theme.ink)
-        .task {
-            guard hasIntervals, !showList else { return }
-            try? await Task.sleep(for: .seconds(1.4))
-            toggleList()
-        }
+        // Rounded while dragged; the mask ignores the safe area so the gradient stays full-bleed.
+        .mask { RoundedRectangle(cornerRadius: dragOffset > 0 ? 38 : 0, style: .continuous).ignoresSafeArea() }
+        .offset(y: dragOffset)
+        .simultaneousGesture(dismissDrag)
+        .task { loadIntervalsIfNeeded() }
+    }
+
+    /// Pull down to minimise (like the chevron). With the setlist showing, the drag
+    /// has to start in the header so it doesn't fight the list's scrolling.
+    private var dismissDrag: some Gesture {
+        DragGesture(minimumDistance: 12, coordinateSpace: .global)
+            .onChanged { value in
+                let dy = value.translation.height
+                guard dy > 0, dy > abs(value.translation.width) else { return }
+                if showList && hasIntervals && value.startLocation.y > 240 && dragOffset == 0 { return }
+                dragOffset = dy
+            }
+            .onEnded { value in
+                guard dragOffset > 0 else { return }
+                if dragOffset > 140 || value.predictedEndTranslation.height > 320 {
+                    dismiss()
+                } else {
+                    withAnimation(.spring(duration: 0.35, bounce: 0.2)) { dragOffset = 0 }
+                }
+            }
+    }
+
+    /// Loads the session's first interval list into the shared timer and starts it,
+    /// unless the timer is already running this list (e.g. reopening Now Playing).
+    private func loadIntervalsIfNeeded() {
+        guard let listSession = session.intervalLists?
+            .sorted(by: { $0.orderIndex < $1.orderIndex }).first,
+              !(listSession.intervals ?? []).isEmpty else { return }
+        let listIDs = Set((listSession.intervals ?? []).map(\.id))
+        let alreadyLoaded = !intervalTimer.intervalSessions.isEmpty
+            && intervalTimer.intervalSessions.allSatisfy { listIDs.contains($0.id) }
+        if alreadyLoaded && intervalTimer.phase != .idle { return }
+        if !alreadyLoaded { intervalTimer.load(from: listSession) }
+        intervalTimer.start()
     }
 
     // MARK: Pieces
+
+    private func pairPill(_ goal: Goal) -> some View {
+        HStack(spacing: 6) {
+            Image(systemName: "sparkles").font(.system(size: 11, weight: .bold))
+            Text("\(Text("Pair with · ").font(Glow.body(12.5, weight: .bold)))\(Text("\(goal.title) fits while you do this").font(Glow.body(12.5, weight: .heavy)))")
+        }
+        .lineLimit(1)
+        .padding(.horizontal, 12).padding(.vertical, 7)
+        .background(.white.opacity(0.45), in: Capsule())
+        .accessibilityElement(children: .combine)
+    }
 
     private var topBar: some View {
         HStack {
@@ -152,7 +224,8 @@ struct NowPlayingV2View: View {
                 .trim(from: 0, to: min(progress, 1))
                 .stroke(theme.ink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
-                .animation(.linear(duration: 0.9), value: progress)
+                // No implicit animation here: it caught the drag-to-dismiss offset on each
+                // tick and made the fill trail the rest of the screen.
 
             if compact {
                 Text(Self.clock(elapsed))
@@ -210,12 +283,19 @@ struct NowPlayingV2View: View {
                     onAdjustStartTime?(-5 * 60)
                 }
             } label: {
-                Image(systemName: hasIntervals ? "forward.end.fill" : "plus")
-                    .font(.system(size: 20, weight: .bold))
-                    .frame(width: 58, height: 58)
-                    .background(.white.opacity(0.45), in: Circle())
+                Group {
+                    if intervalTimer.currentIsCounter {
+                        // Counter steps wait here — the skip control becomes "Done" (§17.6).
+                        Text("Done").font(Glow.body(15, weight: .heavy))
+                    } else {
+                        Image(systemName: hasIntervals ? "forward.end.fill" : "plus")
+                            .font(.system(size: 20, weight: .bold))
+                    }
+                }
+                .frame(width: 58, height: 58)
+                .background(.white.opacity(intervalTimer.currentIsCounter ? 0.75 : 0.45), in: Circle())
             }
-            .accessibilityLabel(hasIntervals ? "Skip to next interval" : "Add five minutes")
+            .accessibilityLabel(intervalTimer.currentIsCounter ? "Done set" : (hasIntervals ? "Skip to next interval" : "Add five minutes"))
         }
         .buttonStyle(.plain)
         .padding(.top, 8)
@@ -238,7 +318,7 @@ struct NowPlayingV2View: View {
 
     private func toggleList() {
         withAnimation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.55, dampingFraction: 0.85)) {
-            showList.toggle()
+            listOverride = !showList
         }
     }
 
@@ -263,6 +343,11 @@ struct NowPlayingV2View: View {
 
     private static var weekdayShort: String { Date.now.formatted(.dateTime.weekday(.abbreviated)) }
 
+    /// "10" → "10 reps"; "3 × 12" stays as written.
+    static func reps(_ r: String) -> String {
+        r.allSatisfy(\.isNumber) ? "\(r) reps" : r
+    }
+
     static func clock(_ t: TimeInterval) -> String {
         let s = max(Int(t), 0)
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
@@ -285,7 +370,8 @@ private struct IntervalSetlist: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(name).font(Glow.heading(24))
                             Spacer()
-                            Text(NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining)))
+                            Text(timer.currentInterval?.repsTarget.map(NowPlayingV2View.reps)
+                                 ?? NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining)))
                                 .font(.system(size: 28, weight: .heavy))
                                 .monospacedDigit()
                         }
@@ -311,9 +397,10 @@ private struct IntervalSetlist: View {
                             .font(Glow.body(15, weight: isCurrent ? .heavy : .semibold))
                             .strikethrough(item.isCompleted)
                         Spacer()
-                        Text(isCurrent
-                             ? "\(NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining))) left"
-                             : NowPlayingV2View.clock(TimeInterval(item.interval?.durationSeconds ?? 0)))
+                        Text(item.interval?.repsTarget.map(NowPlayingV2View.reps)
+                             ?? (isCurrent
+                                 ? "\(NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining))) left"
+                                 : NowPlayingV2View.clock(TimeInterval(item.interval?.durationSeconds ?? 0))))
                             .font(Glow.body(13, weight: .bold))
                             .monospacedDigit()
                     }

@@ -26,28 +26,34 @@ struct TodayV3View: View {
     var onNewGoal: () -> Void = {}
     var onOpenRecap: () -> Void = {}
     var onCloseRecap: () -> Void = {}
+    /// Shared namespace for the card → detail zoom transition.
+    var zoomNamespace: Namespace.ID? = nil
 
     @State private var dayStrip = DayStripModel()
     @State private var momentStore = MomentStore.shared
     @Environment(\.scenePhase) private var scenePhase
-
-    private var context: MomentContext {
-        V2Ranking.context(now: .now, dayStrip: dayStrip, weatherCondition: weatherCondition, sessions: sessions)
-    }
-    private var open: [GoalSession] {
-        V2Ranking.order(sessions.filter { !$0.v2IsDone }, context: context)
-    }
-    private var done: [GoalSession] { sessions.filter(\.v2IsDone) }
-    private var ranked: [GoalSession] { Array(open.prefix(3)) }
-    private var waiting: [GoalSession] { Array(open.dropFirst(3)) }
-
-    private var activeMomentName: String? {
-        momentStore.moments.first { $0.isActive(in: context) }?.name
-    }
+    /// Where each section starts, in content coordinates ("todayContent").
+    @State private var sectionY: [TodaySection: CGFloat] = [:]
+    @State private var activeSection: TodaySection?
+    /// A tapped pill stays lit until the user scrolls by hand.
+    @State private var tappedSection: TodaySection?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
             let now = timeline.date
+            // One pass per render: every goal's history is scanned once, then reused.
+            let snap = TodaySnapshot(sessions: sessions, now: now, dayStrip: dayStrip,
+                                     weatherCondition: weatherCondition, moments: momentStore.moments,
+                                     runningGoalID: sessions.first { $0.id == activeSessionID }?.goal?.id)
+            let sections = TodaySection.allCases.compactMap { s -> (TodaySection, Int)? in
+                let n = switch s {
+                case .now: snap.ranked.count
+                case .waiting: snap.waiting.count
+                case .done: snap.done.count
+                }
+                return n > 0 ? (s, n) : nil
+            }
+            ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
                     if let recap, !recap.isEmpty {
@@ -55,65 +61,78 @@ struct TodayV3View: View {
                             .padding(.top, 6)
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
-                    MomentHeader(
-                        now: now,
-                        placeText: placeText,
-                        weatherText: weatherText,
-                        weatherSymbol: weatherSymbol,
-                        chips: ranked.first?.v2ReasonChips ?? [],
-                        momentName: activeMomentName,
-                        onNewGoal: onNewGoal
-                    )
 
-                    DayStripView(
-                        model: dayStrip,
-                        now: now,
-                        rankedThemes: ranked.map(\.glowTheme),
-                        fitsNow: ranked.first?.title
-                    )
+                    if let next = snap.nextUp {
+                        NothingFitsCard(title: next.title, reason: next.reason)
+                    }
 
-                    if let hero = ranked.first {
-                        HeroCard(session: hero, isRunning: hero.id == activeSessionID,
+                    if let hero = snap.ranked.first {
+                        HeroCard(session: hero, status: snap.status[hero.id], isRunning: hero.id == activeSessionID,
                                  onPlay: { onPlay(hero) })
+                            .glowZoomSource(id: hero.id, in: zoomNamespace, radius: 24)
                             .onTapGesture { onOpen(hero) }
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
+                            .modifier(SectionAnchor(section: .now, positions: $sectionY))
                     }
 
-                    if ranked.count > 1 {
+                    if snap.ranked.count > 1 {
                         HStack(alignment: .top, spacing: 12) {
-                            ForEach(Array(ranked.dropFirst().enumerated()), id: \.element.id) { offset, session in
-                                CompactCard(session: session, rank: offset + 2,
+                            ForEach(Array(snap.ranked.dropFirst().enumerated()), id: \.element.id) { offset, session in
+                                CompactCard(session: session, status: snap.status[session.id], rank: offset + 2,
                                             isRunning: session.id == activeSessionID,
                                             onPlay: { onPlay(session) })
+                                    .glowZoomSource(id: session.id, in: zoomNamespace, radius: 18)
                                     .onTapGesture { onOpen(session) }
                             }
-                            if ranked.count == 2 { Color.clear.frame(maxWidth: .infinity) }
+                            if snap.ranked.count == 2 { Color.clear.frame(maxWidth: .infinity) }
                         }
                     }
 
-                    if !waiting.isEmpty {
-                        GlowSectionLabel(text: "Waiting on a moment").padding(.top, 6)
-                        VStack(spacing: 8) {
-                            ForEach(waiting) { session in
-                                WaitingRow(session: session, isRunning: session.id == activeSessionID,
-                                           waitingReason: V2Ranking.waitingReason(for: session, context: context),
-                                           onPlay: { onPlay(session) })
-                                    .onTapGesture { onOpen(session) }
+                    if !snap.waiting.isEmpty {
+                        let byID = Dictionary(snap.waiting.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
+                        let single = snap.laterGroups.count == 1
+                        GlowSectionLabel(text: single ? snap.laterGroups[0].title : "Later").padding(.top, 6)
+                            .modifier(SectionAnchor(section: .waiting, positions: $sectionY))
+                        VStack(alignment: .leading, spacing: 8) {
+                            ForEach(snap.laterGroups) { group in
+                                if !single {
+                                    LaterGroupHeader(group: group)
+                                        .padding(.top, group.id == snap.laterGroups.first?.id ? 0 : 8)
+                                }
+                                ForEach(group.ids.compactMap { byID[$0] }) { session in
+                                    WaitingRow(session: session, status: snap.status[session.id],
+                                               isRunning: session.id == activeSessionID,
+                                               waitingReason: snap.waitingReasons[session.id],
+                                               onPlay: { onPlay(session) })
+                                        .glowZoomSource(id: session.id, in: zoomNamespace, radius: 16)
+                                        .onTapGesture { onOpen(session) }
+                                }
                             }
                         }
                     }
 
-                    if !done.isEmpty {
+                    if !snap.done.isEmpty {
                         GlowSectionLabel(text: "Done today").padding(.top, 6)
+                            .modifier(SectionAnchor(section: .done, positions: $sectionY))
                         VStack(spacing: 8) {
-                            ForEach(done) { session in
-                                DoneRow(session: session).onTapGesture { onOpen(session) }
+                            ForEach(snap.done) { session in
+                                DoneRow(session: session, status: snap.status[session.id])
+                                    .glowZoomSource(id: session.id, in: zoomNamespace, radius: 14)
+                                    .onTapGesture { onOpen(session) }
                             }
                         }
                     }
 
-                    if open.isEmpty && done.isEmpty {
+                    if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 {
                         EmptyToday()
+                    } else if snap.hiddenTickingOver > 0 || snap.resting > 0 {
+                        Text([snap.hiddenTickingOver > 0 ? "+ \(snap.hiddenTickingOver) more ticking over" : nil,
+                              snap.resting > 0 ? "\(snap.resting) resting" : nil].compactMap { $0 }.joined(separator: " · "))
+                            .font(Glow.body(12.5))
+                            .foregroundStyle(Glow.inkSoft)
+                            .multilineTextAlignment(.center)
+                            .frame(maxWidth: .infinity)
+                            .padding(.top, 8)
                     } else {
                         Text("Nothing else fits right now. Momentum stays quiet until a moment does.")
                             .font(Glow.body(12.5))
@@ -123,17 +142,52 @@ struct TodayV3View: View {
                             .padding(.top, 8)
                     }
                 }
+                .coordinateSpace(.named("todayContent"))
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
-                .animation(.spring(response: 0.45, dampingFraction: 0.86), value: open.map(\.id))
+                .animation(.spring(response: 0.45, dampingFraction: 0.86), value: snap.openIDs)
+            }
+            // Highlight the section under the pills (the last one whose top has scrolled up to them).
+            .onScrollGeometryChange(for: TodaySection?.self) { geo in
+                let top = geo.contentOffset.y + geo.contentInsets.top - 8 + 24
+                let present = sections.map(\.0)
+                // Scrolled to the end: the last section can't reach the pills, so it wins.
+                // (containerSize excludes the insets.)
+                let visibleTop = geo.contentOffset.y + geo.contentInsets.top
+                if visibleTop > 4, visibleTop + geo.containerSize.height >= geo.contentSize.height - 2 {
+                    return present.last
+                }
+                return present.last { (sectionY[$0] ?? .infinity) <= top } ?? present.first
+            } action: { _, new in
+                if tappedSection == nil { activeSection = new }
+            }
+            .onScrollPhaseChange { _, phase in
+                if phase == .interacting { tappedSection = nil }
+            }
+            // Pills float over the list, just under the navigation bar; the content margin
+            // keeps the first card (and scroll-to targets) clear of them.
+            .contentMargins(.top, sections.count > 1 ? 46 : 0, for: .scrollContent)
+            .overlay(alignment: .top) {
+                if sections.count > 1 {
+                    TodaySectionPills(sections: sections, active: activeSection ?? sections.first?.0) { section in
+                        tappedSection = section
+                        activeSection = section
+                        withAnimation(.snappy) { proxy.scrollTo(section, anchor: .top) }
+                    }
+                }
             }
             .background(alignment: .top) { SkyBackground(now: now) }
             .background(Glow.paper.ignoresSafeArea())
+            .navigationTitle(snap.activeMomentName ?? Self.dayPart(now))
+            .navigationSubtitle([placeText, weatherText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            } // ScrollViewReader
         }
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom) {
             PlannerBar(weatherText: weatherText, weatherSymbol: weatherSymbol, action: onPlanner)
+                // The planner sheet zooms out of the bar (ContentView's sheet uses this ID).
+                .glowZoomSource(id: "plannerButton", in: zoomNamespace, radius: 30)
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
         }
@@ -141,81 +195,216 @@ struct TodayV3View: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { dayStrip.load() }
         }
-        .toolbar(.hidden, for: .navigationBar)
-    }
-}
-
-// MARK: - Header
-
-private struct MomentHeader: View {
-    let now: Date
-    var placeText: String?
-    var weatherText: String?
-    var weatherSymbol: String?
-    var chips: [String]
-    var momentName: String? = nil
-    var onNewGoal: () -> Void = {}
-
-    private var part: (pill: String, name: String) {
-        let hour = Calendar.current.component(.hour, from: now)
-        let weekday = now.formatted(.dateTime.weekday(.wide))
-        switch hour {
-        case 5..<12: return ("MORNING", "\(weekday) morning")
-        case 12..<14: return ("MIDDAY", "\(weekday) lunchtime")
-        case 14..<18: return ("AFTERNOON", "\(weekday) afternoon")
-        case 18..<22: return ("EVENING", "\(weekday) evening")
-        default: return ("NIGHT", "Winding down")
-        }
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text(part.pill)
-                    .font(Glow.label(10))
-                    .tracking(1.4)
-                    .padding(.horizontal, 9)
-                    .padding(.vertical, 4)
-                    .background(.white.opacity(0.6), in: Capsule())
-                    .foregroundStyle(Glow.ink)
-                Spacer()
+        .navigationBarTitleDisplayMode(.large)
+        .toolbar {
+            ToolbarItem(placement: .topBarTrailing) {
                 Button(action: onNewGoal) {
                     Image(systemName: "plus")
-                        .font(.system(size: 16, weight: .black))
-                        .foregroundStyle(.white)
-                        .frame(width: 40, height: 40)
-                        .background(Glow.accent, in: Circle())
                 }
                 .accessibilityLabel("New goal")
             }
+        }
+    }
 
-            Text(now.formatted(date: .omitted, time: .shortened))
-                .font(.system(size: 46, weight: .heavy))
-                .monospacedDigit()
-                .foregroundStyle(Glow.ink)
-                .padding(.top, 4)
+    /// "Wednesday evening", "Winding down".
+    static func dayPart(_ now: Date) -> String {
+        let hour = Calendar.current.component(.hour, from: now)
+        let weekday = now.formatted(.dateTime.weekday(.wide))
+        switch hour {
+        case 5..<12: return "\(weekday) morning"
+        case 12..<14: return "\(weekday) lunchtime"
+        case 14..<18: return "\(weekday) afternoon"
+        case 18..<22: return "\(weekday) evening"
+        default: return "Winding down"
+        }
+    }
+}
 
-            HStack(spacing: 6) {
-                if let weatherSymbol { Image(systemName: weatherSymbol) }
-                Text([placeText, weatherText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+// MARK: - Section pills
+
+enum TodaySection: String, CaseIterable, Hashable {
+    case now, waiting, done
+
+    var title: String {
+        switch self {
+        case .now: "This moment"
+        case .waiting: "Later"
+        case .done: "Done today"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .now: "sparkles"
+        case .waiting: "clock"
+        case .done: "checkmark.circle.fill"
+        }
+    }
+}
+
+/// Records where a section starts and makes it a scroll target for its pill.
+private struct SectionAnchor: ViewModifier {
+    let section: TodaySection
+    @Binding var positions: [TodaySection: CGFloat]
+
+    func body(content: Content) -> some View {
+        content
+            .id(section)
+            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("todayContent")).minY } action: {
+                positions[section] = $0
             }
-            .font(Glow.body(13.5))
-            .foregroundStyle(Glow.ink.opacity(0.7))
+    }
+}
 
-            Text(momentName ?? part.name)
-                .font(Glow.heading(22))
-                .foregroundStyle(Glow.ink)
-                .padding(.top, 2)
+private struct TodaySectionPills: View {
+    let sections: [(TodaySection, Int)]
+    let active: TodaySection?
+    var onTap: (TodaySection) -> Void
 
-            if !chips.isEmpty {
+    var body: some View {
+        ScrollView(.horizontal) {
+            GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
-                    ForEach(chips, id: \.self) { GlowChip(text: $0) }
+                    ForEach(sections, id: \.0) { section, count in
+                        let on = section == active
+                        Button {
+                            onTap(section)
+                        } label: {
+                            HStack(spacing: 5) {
+                                Image(systemName: section.symbol).font(.system(size: 11, weight: .bold))
+                                Text(section.title).font(Glow.body(13, weight: .bold))
+                                Text("\(count)").font(Glow.body(12, weight: .semibold))
+                                    .foregroundStyle(on ? Glow.onInk.opacity(0.7) : Glow.inkSoft)
+                            }
+                            .foregroundStyle(on ? Glow.onInk : Glow.ink)
+                            .padding(.horizontal, 12)
+                            .frame(height: 34)
+                            .glassEffect(on ? .regular.tint(Glow.ink).interactive() : .regular.interactive(), in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(on ? .isSelected : [])
+                    }
                 }
-                .padding(.top, 2)
+                .padding(.horizontal, 20)
+                .padding(.vertical, 6)
             }
         }
-        .padding(.top, 12)
-        .accessibilityElement(children: .combine)
+        .scrollIndicators(.hidden)
+        .animation(.snappy, value: active)
+    }
+}
+
+// MARK: - Snapshot
+
+/// Everything Today shows, worked out once per render. Each goal's history is
+/// scanned once (status, done-for-today, counter spacing) instead of once per
+/// list, per card and per ranking pass.
+@MainActor
+private struct TodaySnapshot {
+    var status: [UUID: GoalCardStatus] = [:]
+    var ranked: [GoalSession] = []
+    var waiting: [GoalSession] = []
+    var done: [GoalSession] = []
+    var waitingReasons: [UUID: String] = [:]
+    /// "Later", grouped by when each goal comes back.
+    var laterGroups: [LaterGroup] = []
+    /// When nothing fits now: the first goal coming back, and when.
+    var nextUp: (title: String, reason: String?)?
+    var activeMomentName: String?
+    var openIDs: [UUID] = []
+    /// Ticking-over goals with no moment right now, and resting goals (README §18.6).
+    var hiddenTickingOver = 0
+    var resting = 0
+
+    init(sessions: [GoalSession], now: Date, dayStrip: DayStripModel,
+         weatherCondition: WeatherCondition?, moments: [Moment], runningGoalID: UUID?) {
+        var nextPrompt: [UUID: Date] = [:]
+        var states: [UUID: GoalFocus] = [:]
+        var open: [GoalSession] = []
+        for session in sessions {
+            let state = session.goal?.focusState ?? .focus
+            // Resting goals leave Today entirely; their history stays.
+            if state == .resting { resting += 1; continue }
+            states[session.id] = state
+            let eval = session.goal?.rhythmEvaluation(now: now)
+            if var s = eval?.status {
+                if state == .tickingOver, let goal = session.goal {
+                    // Ticking over: neutral progress, never behind, never an extra.
+                    s.isBehind = false
+                    s.isExtra = false
+                    s.hasPace = false
+                    s.short = goal.tickingOverLine(now: now)
+                    s.line = s.short
+                    s.today = nil
+                }
+                status[session.id] = s
+                if let next = eval?.nextCounterPrompt { nextPrompt[session.id] = next }
+            }
+            let isDone = session.markedComplete || (eval?.doneToday ?? session.hasMetDailyTarget)
+            if isDone {
+                done.append(session)
+                status[session.id]?.next = session.goal?.nextPlan(now: now)
+            } else { open.append(session) }
+        }
+
+        let context = V2Ranking.context(now: now, dayStrip: dayStrip, weatherCondition: weatherCondition, done: done,
+                                        sessions: sessions, runningGoalID: runningGoalID)
+        // Ticking-over goals are offered when one of their moments fits (or they have none).
+        var visible: [GoalSession] = []
+        for session in open where V2Ranking.isVisible(session, context: context) {
+            if states[session.id] == .tickingOver, let goal = session.goal {
+                let theme = goal.glowTheme.momentTheme
+                let mine = moments.filter { $0.isEnabled && $0.includes(goalID: goal.id, theme: theme) }
+                if !mine.isEmpty && !mine.contains(where: { $0.isActive(in: context) }) {
+                    hiddenTickingOver += 1
+                    continue
+                }
+            }
+            visible.append(session)
+        }
+        let ordered = V2Ranking.order(visible, context: context, statuses: status, states: states)
+        openIDs = ordered.map(\.id)
+
+        // Nudges stay quiet on days a goal isn't promoted (README §7).
+        for session in sessions {
+            if let goal = session.goal { MomentPromotion.days[goal.id] = goal.promotedWeekdays }
+        }
+
+        // When each goal comes back. Only goals that fit now take a top spot.
+        let forecast = V2Ranking.forecast(now: now, dayStrip: dayStrip)
+        var outlookCache: [UUID: MomentOutlook] = [:]
+        var slots: [UUID: LaterSlot] = [:]
+        for session in ordered {
+            guard let goal = session.goal else { slots[session.id] = .fits; continue }
+            slots[session.id] = V2Ranking.slot(for: goal, status: status[session.id], nextPrompt: nextPrompt[session.id],
+                                               moments: moments, context: context, forecast: forecast, cache: &outlookCache)
+        }
+
+        // At most two Catch up badges: the most behind focus goals (README §18.6).
+        let behind = ordered.filter { states[$0.id] != .tickingOver && status[$0.id]?.isBehind == true }
+            .sorted { (status[$0.id]?.fraction ?? 0) < (status[$1.id]?.fraction ?? 0) }
+        for session in behind.dropFirst(FocusPlanner.maxCatchUpBadges) { status[session.id]?.isBehind = false }
+
+        ranked = Array(ordered.filter { slots[$0.id]?.fitsNow ?? true }.prefix(3))
+        let top = Set(ranked.map(\.id))
+        waiting = ordered.filter { !top.contains($0.id) }
+
+        var titles: [UUID: String] = [:]
+        for session in sessions { if let g = session.goal { titles[g.id] = g.title } }
+        let goalTitle: (UUID) -> String? = { titles[$0] }
+        var items: [(id: UUID, slot: LaterSlot)] = []
+        for session in waiting {
+            var slot = slots[session.id] ?? .fits
+            if slot.fitsNow, states[session.id] == .tickingOver { slot.lead = "Ticking over · fits now" }
+            items.append((session.id, slot))
+            waitingReasons[session.id] = TodayLater.reason(slot, now: now, goalTitle: goalTitle)
+        }
+        laterGroups = TodayLater.groups(items, now: now, goalTitle: goalTitle)
+        // Nothing fits now: say what's next instead of an empty top.
+        if ranked.isEmpty, let first = laterGroups.first?.ids.first, let session = waiting.first(where: { $0.id == first }) {
+            nextUp = (session.title, waitingReasons[first])
+        }
+        activeMomentName = moments.first { $0.isActive(in: context) }?.name
     }
 }
 
@@ -224,10 +413,11 @@ private struct SkyBackground: View {
 
     private var colors: [Color] {
         switch Calendar.current.component(.hour, from: now) {
-        case 5..<9: [Color(glowHex: 0xFFD9C2), Color(glowHex: 0xFCE8DA)]
-        case 9..<17: [Color(glowHex: 0xCFE3FA), Color(glowHex: 0xE6EFFA)]
-        case 17..<20: [Color(glowHex: 0xFFC7A8), Color(glowHex: 0xF6D8E4)]
-        default: [Color(glowHex: 0xC9C6EE), Color(glowHex: 0xE2E0F5)]
+        // Dark: graphite with a faint glow of the same part of day.
+        case 5..<9: [Color.glow(0xFFD9C2, 0x3A2A26), Color.glow(0xFCE8DA, 0x241D1C)]
+        case 9..<17: [Color.glow(0xCFE3FA, 0x1E2B3A), Color.glow(0xE6EFFA, 0x181D24)]
+        case 17..<20: [Color.glow(0xFFC7A8, 0x3A2724), Color.glow(0xF6D8E4, 0x261D22)]
+        default: [Color.glow(0xC9C6EE, 0x25233D), Color.glow(0xE2E0F5, 0x1A1A26)]
         }
     }
 
@@ -244,19 +434,20 @@ private struct SkyBackground: View {
 
 private struct HeroCard: View {
     let session: GoalSession
+    let status: GoalCardStatus?
     let isRunning: Bool
     let onPlay: () -> Void
 
     var body: some View {
         let theme = session.glowTheme
-        let pace = session.goal?.weeklyPace()
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 Text("1 · BEST RIGHT NOW")
                     .font(Glow.label(10)).tracking(1.4)
-                if pace?.isBehind == true { CatchUpTag() }
+                if status?.isBehind == true { CatchUpTag() }
+                if status?.isCritical == true { ImportantTag() }
                 Spacer()
-                if let length = session.v2LengthText {
+                if status?.isTick != true, let length = session.v2LengthText {
                     Text(length).font(Glow.body(13, weight: .heavy))
                 }
             }
@@ -284,19 +475,35 @@ private struct HeroCard: View {
             Spacer(minLength: 0)
 
             HStack(alignment: .bottom, spacing: 14) {
-                if let pace {
+                if let status {
                     VStack(alignment: .leading, spacing: 6) {
-                        HStack {
-                            Text("\(pace.summary) this week")
-                            Spacer()
-                            Text("\(pace.percent)%")
+                        if let today = status.today {
+                            // Today leads; the week is the context underneath.
+                            HStack {
+                                Text(today.line)
+                                Spacer()
+                                Text("\(today.percent)%")
+                            }
+                            .font(Glow.body(12, weight: .bold))
+                            .foregroundStyle(theme.ink.opacity(0.85))
+                            GlowPaceBar(fraction: today.fraction, fill: theme.ink)
+                            Text(status.line)
+                                .font(Glow.body(11, weight: .semibold))
+                                .foregroundStyle(theme.ink.opacity(0.65))
+                        } else {
+                            HStack {
+                                Text(status.line)
+                                Spacer()
+                                if status.hasPace || status.kind.map(Self.isCounter) == true { Text("\(status.percent)%") }
+                            }
+                            .font(Glow.body(12, weight: .bold))
+                            .foregroundStyle(theme.ink.opacity(0.85))
+                            GlowPaceBar(fraction: status.fraction, fill: theme.ink)
                         }
-                        .font(Glow.body(12, weight: .bold))
-                        .foregroundStyle(theme.ink.opacity(0.85))
-                        GlowPaceBar(fraction: pace.fraction, fill: theme.ink)
                     }
                 }
-                GlowPlayButton(theme: theme, style: .solid, size: 54, isRunning: isRunning, action: onPlay)
+                GlowPlayButton(theme: theme, style: .solid, size: 54, isRunning: isRunning,
+                               isTick: status?.isTick == true, action: onPlay)
             }
         }
         .padding(18)
@@ -315,17 +522,33 @@ private struct HeroCard: View {
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
     }
+
+    private static func isCounter(_ kind: TargetKind) -> Bool {
+        if case .countPerDay = kind { true } else { false }
+    }
+}
+
+/// Critical fixed-time goals (scenario 9) — same badge as the editor's preview card.
+private struct ImportantTag: View {
+    var body: some View {
+        Text("IMPORTANT")
+            .font(Glow.label(9)).tracking(1)
+            .padding(.horizontal, 6).padding(.vertical, 3)
+            .foregroundStyle(Color(glowHex: 0xC0392B))   // sits on a gradient: always the light-mode red
+            .background(.white, in: Capsule())
+    }
 }
 
 private struct CompactCard: View {
     let session: GoalSession
+    let status: GoalCardStatus?
     let rank: Int
     let isRunning: Bool
     let onPlay: () -> Void
 
     var body: some View {
         let theme = session.glowTheme
-        let behind = session.goal?.weeklyPace().isBehind == true
+        let behind = status?.isBehind == true
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
                 Text("\(rank)")
@@ -335,6 +558,7 @@ private struct CompactCard: View {
                 Image(systemName: session.goal?.glowSymbol ?? theme.symbol)
                     .font(.system(size: 13, weight: .bold))
                 if behind { CatchUpTag() }
+                if status?.isCritical == true { ImportantTag() }
                 Spacer(minLength: 0)
             }
             .foregroundStyle(theme.ink)
@@ -359,13 +583,18 @@ private struct CompactCard: View {
                     if session.goal?.screenTimeBlockingEnabled == true {
                         Image(systemName: "key.fill").font(.system(size: 10, weight: .bold))
                     }
-                    if let length = session.v2LengthText {
+                    if let today = status?.today {
+                        Text(today.short).font(Glow.body(12, weight: .heavy))
+                    } else if let status, status.kind != nil {
+                        Text(status.short).font(Glow.body(12, weight: .heavy))
+                    } else if let length = session.v2LengthText {
                         Text(length).font(Glow.body(12, weight: .heavy))
                     }
                 }
                 .foregroundStyle(theme.ink)
                 Spacer()
-                GlowPlayButton(theme: theme, style: .solid, size: 40, isRunning: isRunning, action: onPlay)
+                GlowPlayButton(theme: theme, style: .solid, size: 40, isRunning: isRunning,
+                               isTick: status?.isTick == true, action: onPlay)
             }
         }
         .padding(14)
@@ -378,22 +607,31 @@ private struct CompactCard: View {
 
 private struct WaitingRow: View {
     let session: GoalSession
+    let status: GoalCardStatus?
     let isRunning: Bool
     var waitingReason: String? = nil
     let onPlay: () -> Void
 
     var body: some View {
         let theme = session.glowTheme
-        let pace = session.goal?.weeklyPace()
         HStack(spacing: 12) {
             GlowGlyphTile(symbol: session.goal?.glowSymbol ?? theme.symbol, theme: theme, size: 38)
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
-                    Text(session.title)
-                        .font(Glow.heading(15))
-                        .foregroundStyle(Glow.ink)
-                        .lineLimit(1)
-                    if pace?.isBehind == true { CatchUpTag(onGradient: false) }
+            VStack(alignment: .leading, spacing: 4) {
+                // The title gets the whole line; progress and tags sit underneath.
+                Text(session.title)
+                    .font(Glow.heading(15))
+                    .foregroundStyle(Glow.ink)
+                    .lineLimit(2)
+                if let status {
+                    HStack(spacing: 6) {
+                        Text(status.today?.line ?? status.short)
+                            .font(Glow.body(11.5, weight: .bold))
+                            .foregroundStyle(Glow.inkSoft)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                        if status.isBehind { CatchUpTag(onGradient: false) }
+                        if status.isCritical { CatchUpTag.important }
+                    }
                 }
                 HStack(spacing: 4) {
                     if let reason = waitingReason ?? session.v2Reason { Text(reason).lineLimit(1) }
@@ -405,13 +643,8 @@ private struct WaitingRow: View {
                 .foregroundStyle(Glow.inkSoft)
             }
             Spacer(minLength: 6)
-            if let pace {
-                Text(pace.summary)
-                    .font(Glow.body(11.5, weight: .bold))
-                    .foregroundStyle(Glow.inkSoft)
-                    .monospacedDigit()
-            }
-            GlowPlayButton(theme: theme, style: .gradient, size: 38, isRunning: isRunning, action: onPlay)
+            GlowPlayButton(theme: theme, style: .gradient, size: 40, isRunning: isRunning,
+                           isTick: status?.isTick == true, progress: status?.today?.fraction ?? status?.fraction, action: onPlay)
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 12)
@@ -420,29 +653,75 @@ private struct WaitingRow: View {
     }
 }
 
+/// A small heading inside "Later": "For the weekend", "When it's sunny".
+private struct LaterGroupHeader: View {
+    let group: LaterGroup
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: group.symbol).font(.system(size: 10.5, weight: .bold))
+            Text(group.title).font(Glow.body(12.5, weight: .heavy))
+            Text("\(group.ids.count)").font(Glow.body(12, weight: .semibold)).foregroundStyle(Glow.inkDim)
+        }
+        .foregroundStyle(Glow.inkSoft)
+        .padding(.leading, 4)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+/// Shown instead of the hero when no goal fits right now.
+private struct NothingFitsCard: View {
+    let title: String
+    let reason: String?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Nothing fits right now").font(Glow.heading(20)).foregroundStyle(Glow.ink)
+            Text("Next up: \(Text(title).fontWeight(.heavy))\(reason.map { " · \($0)" } ?? "")")
+                .font(Glow.body(13))
+                .foregroundStyle(Glow.inkSoft)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(16)
+        .glowCard(radius: 18)
+    }
+}
+
 private struct DoneRow: View {
     let session: GoalSession
+    let status: GoalCardStatus?
 
     var body: some View {
         let theme = session.glowTheme
         HStack(spacing: 12) {
             Image(systemName: "checkmark")
                 .font(.system(size: 13, weight: .black))
-                .foregroundStyle(theme.ink)
+                .foregroundStyle(theme.accent)
                 .frame(width: 30, height: 30)
                 .background(theme.tint, in: Circle())
-            Text(session.title)
-                .font(Glow.body(14, weight: .bold))
-                .foregroundStyle(Glow.inkSoft)
-                .strikethrough(true, color: Glow.inkDim)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(session.title)
+                    .font(Glow.body(14, weight: .bold))
+                    .foregroundStyle(Glow.inkSoft)
+                    .strikethrough(true, color: Glow.inkDim)
+                if let next = status?.next {
+                    Label("Next: \(next)", systemImage: "arrow.turn.down.right")
+                        .labelStyle(.titleOnly)
+                        .font(Glow.body(11.5))
+                        .foregroundStyle(Glow.inkDim)
+                        .lineLimit(1)
+                }
+            }
             Spacer()
-            if let pace = session.goal?.weeklyPace() {
-                Text(pace.summary).font(Glow.body(11.5)).foregroundStyle(Glow.inkSoft)
+            if let status {
+                Text(status.today?.doneLine ?? status.short)
+                    .font(Glow.body(11.5, weight: .bold)).foregroundStyle(Glow.inkSoft)
             }
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
-        .glowCard(radius: 14, fill: AnyShapeStyle(Color.white.opacity(0.6)))
+        .glowCard(radius: 14, fill: AnyShapeStyle(Glow.card.opacity(0.6)))
     }
 }
 
@@ -472,15 +751,15 @@ struct PlannerBar: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
-                GlowChip(text: "Any time", systemImage: "clock", background: .white.opacity(0.7))
+                GlowChip(text: "Any time", systemImage: "clock", background: Glow.frost)
                 if let weatherText, !weatherText.isEmpty {
-                    GlowChip(text: weatherText, systemImage: weatherSymbol ?? "cloud.sun", background: .white.opacity(0.7))
+                    GlowChip(text: weatherText, systemImage: weatherSymbol ?? "cloud.sun", background: Glow.frost)
                 }
-                GlowChip(text: "All themes", systemImage: "circle.grid.2x2", background: .white.opacity(0.7))
+                GlowChip(text: "All themes", systemImage: "circle.grid.2x2", background: Glow.frost)
                 Spacer(minLength: 0)
                 Image(systemName: "slider.horizontal.3")
                     .font(.system(size: 14, weight: .bold))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(Glow.onInk)
                     .frame(width: 36, height: 36)
                     .background(Glow.ink, in: Circle())
             }

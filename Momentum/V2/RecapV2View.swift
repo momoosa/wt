@@ -68,7 +68,7 @@ struct RecapV2View: View {
                             .font(.system(size: 13, weight: .black))
                             .foregroundStyle(item.done ? item.theme.ink : Glow.bad)
                             .frame(width: 38, height: 38)
-                            .background(item.done ? AnyShapeStyle(item.theme.gradient) : AnyShapeStyle(Color.white),
+                            .background(item.done ? AnyShapeStyle(item.theme.gradient) : AnyShapeStyle(Glow.card),
                                         in: RoundedRectangle(cornerRadius: 11, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 11).strokeBorder(item.done ? .clear : Glow.bad.opacity(0.4), lineWidth: 1.5))
                     }
@@ -136,7 +136,7 @@ struct RecapV2View: View {
         }
         .foregroundStyle(highlighted ? theme.ink : Glow.ink)
         .padding(14)
-        .background(highlighted ? AnyShapeStyle(theme.gradient) : AnyShapeStyle(Color.white),
+        .background(highlighted ? AnyShapeStyle(theme.gradient) : AnyShapeStyle(Glow.card),
                     in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         .shadow(color: Glow.cardShadow, radius: 3, y: 1)
     }

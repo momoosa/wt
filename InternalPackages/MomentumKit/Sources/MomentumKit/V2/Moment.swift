@@ -49,6 +49,35 @@ public enum MomentMood: String, Codable, CaseIterable, Sendable {
     case low, ok, high
 }
 
+/// A time-of-day window in minutes since midnight (README §19.8).
+public struct MomentTimeWindow: Codable, Hashable, Sendable {
+    public var start: Int
+    public var end: Int
+    public init(start: Int, end: Int) { self.start = start; self.end = end }
+
+    func contains(minute: Int) -> Bool {
+        start <= end ? (minute >= start && minute < end) : (minute >= start || minute < end)
+    }
+}
+
+/// "After 20 min of …" vs "after 3 × …" (README §19.7).
+public enum MomentProgressUnit: String, Codable, CaseIterable, Sendable { case minutes, sessions }
+public enum MomentProgressPeriod: String, Codable, CaseIterable, Sendable { case today, week }
+
+/// Logged progress for a goal, for `afterGoalProgress` conditions.
+public struct MomentGoalProgress: Sendable, Hashable {
+    public var minutesToday: Int
+    public var sessionsToday: Int
+    public var minutesWeek: Int
+    public var sessionsWeek: Int
+    public init(minutesToday: Int = 0, sessionsToday: Int = 0, minutesWeek: Int = 0, sessionsWeek: Int = 0) {
+        self.minutesToday = minutesToday
+        self.sessionsToday = sessionsToday
+        self.minutesWeek = minutesWeek
+        self.sessionsWeek = sessionsWeek
+    }
+}
+
 /// One condition a moment tests (README §3.2). All of a moment's conditions must hold.
 public enum MomentCondition: Codable, Hashable, Sendable {
     case place(MomentPlace)
@@ -64,6 +93,19 @@ public enum MomentCondition: Codable, Hashable, Sendable {
     case mood(MomentMood)
     case beforeBedtime(minutes: Int)
     case afterGoalCompleted(goalID: UUID, withinMinutes: Int)
+
+    // Moment builder (README §19.7–19.8). Multi-select stickers hold several values
+    // and the condition holds if ANY of them does ("at home or the gym"). They're
+    // separate cases so moments saved with the single-value cases keep decoding.
+    case places(Set<MomentPlace>)
+    case weathers(Set<MomentWeather>)
+    case timeWindows([MomentTimeWindow], days: Set<Int>)
+    case moods(Set<MomentMood>)
+    case focuses(Set<MomentFocus>)
+    /// While a session of that goal is running.
+    case duringGoal(goalID: UUID)
+    /// Once enough of another goal is logged ("after 20 min of Morning run today").
+    case afterGoalProgress(goalID: UUID, amount: Int, unit: MomentProgressUnit, period: MomentProgressPeriod)
 
     public var label: String {
         switch self {
@@ -83,6 +125,18 @@ public enum MomentCondition: Codable, Hashable, Sendable {
         case .mood(let m): return "Feeling \(m.rawValue)"
         case .beforeBedtime(let m): return "\(m) min before bed"
         case .afterGoalCompleted: return "After another goal"
+        case .places(let ps): return ps.map(\.displayName).sorted().joined(separator: " or ")
+        case .weathers(let ws): return ws.map(\.displayName).sorted().joined(separator: " or ")
+        case .timeWindows(let windows, let days):
+            let range = windows.map { "\(Self.hhmm($0.start))–\(Self.hhmm($0.end))" }.joined(separator: " or ")
+            if days == [2, 3, 4, 5, 6] { return "Weekdays \(range)" }
+            if days == [1, 7] { return "Weekends \(range)" }
+            return range
+        case .moods(let ms): return "Feeling " + ms.map(\.rawValue).sorted().joined(separator: " or ")
+        case .focuses(let fs): return fs.map(\.displayName).sorted().joined(separator: " or ") + " Focus"
+        case .duringGoal: return "While doing another goal"
+        case .afterGoalProgress(_, let amount, let unit, let period):
+            return "After \(amount)\(unit == .minutes ? " min" : "×") \(period == .today ? "today" : "this week")"
         }
     }
 
@@ -97,11 +151,17 @@ public enum MomentCondition: Codable, Hashable, Sendable {
         case .ringsBelow: "figure.walk"
         case .mood: "face.smiling"
         case .beforeBedtime: "bed.double.fill"
-        case .afterGoalCompleted: "link"
+        case .afterGoalCompleted, .afterGoalProgress: "link"
+        case .duringGoal: "play.circle.fill"
+        case .places: "location.fill"
+        case .weathers: "cloud.sun.fill"
+        case .timeWindows: "clock.fill"
+        case .moods: "face.smiling"
+        case .focuses: "moon.fill"
         }
     }
 
-    static func hhmm(_ minutes: Int) -> String {
+    public static func hhmm(_ minutes: Int) -> String {
         String(format: "%02d:%02d", (minutes / 60) % 24, minutes % 60)
     }
 }
@@ -114,6 +174,9 @@ public struct MomentContext: Sendable {
     public var now: Date
     public var place: MomentPlace?
     public var weather: MomentWeather?
+    /// Every tag the current weather earns ("sunny" is also "dry", 24° is "warm").
+    /// When set, weather conditions use it instead of `weather`.
+    public var weatherTags: Set<MomentWeather>?
     public var freeMinutesNow: Int?
     public var minutesSinceMeetingEnded: Int?
     public var isWFHDay: Bool
@@ -123,11 +186,16 @@ public struct MomentContext: Sendable {
     public var minutesToBedtime: Int?
     /// Goal ID → when it was completed today.
     public var completedToday: [UUID: Date]
+    /// The goal whose session is running right now (`duringGoal`).
+    public var runningGoalID: UUID?
+    /// Logged progress by goal (`afterGoalProgress`).
+    public var goalProgress: [UUID: MomentGoalProgress]
 
     public init(
         now: Date = .now,
         place: MomentPlace? = nil,
         weather: MomentWeather? = nil,
+        weatherTags: Set<MomentWeather>? = nil,
         freeMinutesNow: Int? = nil,
         minutesSinceMeetingEnded: Int? = nil,
         isWFHDay: Bool = false,
@@ -135,11 +203,14 @@ public struct MomentContext: Sendable {
         exerciseMinutesToday: Int? = nil,
         mood: MomentMood? = nil,
         minutesToBedtime: Int? = nil,
-        completedToday: [UUID: Date] = [:]
+        completedToday: [UUID: Date] = [:],
+        runningGoalID: UUID? = nil,
+        goalProgress: [UUID: MomentGoalProgress] = [:]
     ) {
         self.now = now
         self.place = place
         self.weather = weather
+        self.weatherTags = weatherTags
         self.freeMinutesNow = freeMinutesNow
         self.minutesSinceMeetingEnded = minutesSinceMeetingEnded
         self.isWFHDay = isWFHDay
@@ -148,6 +219,8 @@ public struct MomentContext: Sendable {
         self.mood = mood
         self.minutesToBedtime = minutesToBedtime
         self.completedToday = completedToday
+        self.runningGoalID = runningGoalID
+        self.goalProgress = goalProgress
     }
 }
 
@@ -162,6 +235,7 @@ extension MomentCondition {
             if !days.isEmpty, let wd = comps.weekday, !days.contains(wd) { return false }
             return start <= end ? (minute >= start && minute < end) : (minute >= start || minute < end)
         case .weather(let w):
+            if let tags = ctx.weatherTags { return tags.contains(w) }
             return ctx.weather == w
         case .freeGap(let min):
             return (ctx.freeMinutesNow ?? 0) >= min
@@ -184,6 +258,31 @@ extension MomentCondition {
             guard let at = ctx.completedToday[id] else { return false }
             let minutes = ctx.now.timeIntervalSince(at) / 60
             return minutes >= 0 && minutes <= Double(within)
+        case .places(let ps):
+            return ctx.place.map(ps.contains) ?? false
+        case .weathers(let ws):
+            if let tags = ctx.weatherTags { return !tags.isDisjoint(with: ws) }
+            return ctx.weather.map(ws.contains) ?? false
+        case .timeWindows(let windows, let days):
+            let comps = calendar.dateComponents([.hour, .minute, .weekday], from: ctx.now)
+            let minute = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+            if !days.isEmpty, let wd = comps.weekday, !days.contains(wd) { return false }
+            return windows.contains { $0.contains(minute: minute) }
+        case .moods(let ms):
+            return ctx.mood.map(ms.contains) ?? false
+        case .focuses(let fs):
+            return ctx.focus.map(fs.contains) ?? false
+        case .duringGoal(let id):
+            return ctx.runningGoalID == id
+        case .afterGoalProgress(let id, let amount, let unit, let period):
+            guard let p = ctx.goalProgress[id] else { return false }
+            let value = switch (unit, period) {
+            case (.minutes, .today): p.minutesToday
+            case (.minutes, .week): p.minutesWeek
+            case (.sessions, .today): p.sessionsToday
+            case (.sessions, .week): p.sessionsWeek
+            }
+            return value >= amount
         }
     }
 }
@@ -202,6 +301,8 @@ public struct Moment: Codable, Hashable, Identifiable, Sendable {
     public var locksDistractions: Bool
     /// Max nudges per day from this moment (calendar moments default to 2).
     public var maxNudgesPerDay: Int
+    /// Future-tense phrase for "Shows up when {phrase}", e.g. "you get home".
+    public var phrase: String?
 
     public init(
         id: UUID = UUID(),
@@ -212,7 +313,8 @@ public struct Moment: Codable, Hashable, Identifiable, Sendable {
         includedGoals: Set<UUID> = [],
         excludedGoals: Set<UUID> = [],
         locksDistractions: Bool = false,
-        maxNudgesPerDay: Int = 2
+        maxNudgesPerDay: Int = 2,
+        phrase: String? = nil
     ) {
         self.id = id
         self.name = name
@@ -223,6 +325,7 @@ public struct Moment: Codable, Hashable, Identifiable, Sendable {
         self.excludedGoals = excludedGoals
         self.locksDistractions = locksDistractions
         self.maxNudgesPerDay = maxNudgesPerDay
+        self.phrase = phrase
     }
 
     /// Rule 1: in if added individually or via its theme, unless excluded.

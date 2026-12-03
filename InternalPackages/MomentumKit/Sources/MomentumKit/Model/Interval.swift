@@ -18,6 +18,10 @@ public final class Interval {
     public var name: String = ""
     public var durationSeconds: Int = 0
     public var orderIndex: Int = 0
+    /// Counter step ("10", "3 × 12"). nil = timed. A counter step doesn't count
+    /// down: the interval timer waits on it until the user taps "Done".
+    public var repsTarget: String?
+    public var isCounter: Bool { repsTarget != nil }
     private var kindRawValue: String = Kind.work.rawValue
     public var kind: Kind {
         get {

@@ -15,11 +15,19 @@ struct GoalsTabV2: View {
     var onPlay: (GoalSession) -> Void
     var onOpen: (GoalSession) -> Void
     var onNewGoal: () -> Void
+    /// Shared namespace for the row → detail zoom transition.
+    var zoomNamespace: Namespace.ID? = nil
+    /// Opens focus triage (README §18.3) from the meter's "Rebalance".
+    var onRebalance: () -> Void = {}
 
     enum Segment: String, CaseIterable { case goals = "Goals", moments = "Moments" }
     @State private var segment: Segment = .goals
     @State private var store = MomentStore.shared
     @State private var editing: Moment?
+    @State private var focus = FocusStore.shared
+    @State private var capacity = CapacityModel.shared
+    @State private var restingOpen = false
+    @State private var stateSheetGoal: Goal?
 
     private var active: [Goal] {
         goals.filter { $0.status == .active }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
@@ -54,62 +62,146 @@ struct GoalsTabV2: View {
         }
         .background(Glow.paper.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
-        .sheet(item: $editing) { moment in
-            NavigationStack {
-                MomentEditorView(moment: moment, goals: active) { saved in
-                    store.upsert(saved)
-                    editing = nil
-                } onDelete: { id in
-                    store.delete(id)
-                    editing = nil
-                }
+        .fullScreenCover(item: $editing) { moment in
+            MomentBuilderView(moment: moment, goals: active,
+                              isNew: !store.moments.contains { $0.id == moment.id }) { saved in
+                store.upsert(saved)
+            } onDelete: { id in
+                store.delete(id)
             }
         }
-        .task { store.migrateIfNeeded(goals: goals) }
+        .sheet(item: $stateSheetGoal) { goal in
+            FocusStateSheet(goal: goal, goals: active, freeMinutes: capacity.freeMinutes) { state in
+                focus.set(state, for: goal.id, seed: active)
+                stateSheetGoal = nil
+            }
+            .presentationDetents([.height(340)])
+            .presentationDragIndicator(.visible)
+        }
+        .task {
+            store.migrateIfNeeded(goals: goals)
+            capacity.refresh()
+        }
     }
 
     // MARK: Goals
 
+    /// README §18.4 — the capacity meter, then sections by focus state.
     private var goalsList: some View {
-        let paces = active.map { $0.weeklyPace() }
-        let done = paces.reduce(0) { $0 + ($1.unit.isTimeBased ? $1.done : 0) }
-        let onTarget = paces.filter { $0.fraction >= 1 }.count
-        return VStack(spacing: 10) {
-            HStack(spacing: 10) {
-                summaryTile("This week", WeeklyPace.format(done, unit: .seconds))
-                summaryTile("Targets met", "\(onTarget) of \(active.count)")
-                summaryTile("Active", "\(active.count)")
-            }
-            ForEach(Array(zip(active, paces)), id: \.0.id) { pair in
-                let goal = pair.0
-                let pace = pair.1
-                let session = todaySessions.first { $0.goal?.id == goal.id }
-                HStack(spacing: 12) {
-                    GlowGlyphTile(symbol: goal.glowSymbol, theme: goal.glowTheme, size: 40)
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Text(goal.title).font(Glow.heading(15)).lineLimit(1)
-                            Text(pace.isBehind ? "BEHIND" : "ON PACE")
-                                .font(Glow.label(8.5)).tracking(0.8)
-                                .padding(.horizontal, 5).padding(.vertical, 2)
-                                .foregroundStyle(pace.isBehind ? .white : goal.glowTheme.ink)
-                                .background(pace.isBehind ? Glow.bad : goal.glowTheme.tint, in: Capsule())
-                        }
-                        Text(pace.summary + ((goal.intervalLists?.isEmpty == false) ? " · intervals" : ""))
-                            .font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
-                        GlowPaceBar(fraction: pace.fraction, track: Glow.paper2, fill: goal.glowTheme.ink, height: 5)
+        // Each status scans the goal's history — work them out once.
+        let statuses = Dictionary(active.map { ($0.id, $0.cardStatus()) }, uniquingKeysWith: { a, _ in a })
+        let states = Dictionary(active.map { ($0.id, $0.focusState) }, uniquingKeysWith: { a, _ in a })
+        let load = CapacityModel.load(active, states: states)
+        return VStack(spacing: 12) {
+            VStack(alignment: .leading, spacing: 10) {
+                CapacityMeter(load: load, free: capacity.freeMinutes, freeLabel: capacity.freeLabel, compact: true)
+                if active.count > 1 {
+                    Button(action: onRebalance) {
+                        Text("Rebalance").font(Glow.body(12.5, weight: .heavy)).foregroundStyle(Glow.ink)
+                            .padding(.horizontal, 12).padding(.vertical, 6)
+                            .overlay(Capsule().strokeBorder(Glow.inkDim, lineWidth: 1.5))
                     }
-                    if let session {
-                        GlowPlayButton(theme: goal.glowTheme, style: .gradient, size: 40,
-                                       isRunning: session.id == activeSessionID) { onPlay(session) }
-                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(14)
-                .glowCard(radius: 16)
-                .contentShape(Rectangle())
-                .onTapGesture { if let session { onOpen(session) } }
+            }
+            .padding(14)
+            .glowCard(radius: 18)
+
+            ForEach([GoalFocus.alwaysOn, .focus, .tickingOver, .resting], id: \.self) { state in
+                let list = active.filter { states[$0.id] == state }
+                if !list.isEmpty {
+                    section(state, list: list, statuses: statuses)
+                }
             }
         }
+    }
+
+    private func section(_ state: GoalFocus, list: [Goal], statuses: [UUID: GoalCardStatus]) -> some View {
+        let collapsible = state == .resting
+        let open = !collapsible || restingOpen
+        return VStack(alignment: .leading, spacing: 0) {
+            Button {
+                if collapsible { withAnimation(.snappy) { restingOpen.toggle() } }
+            } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(Text(state.label))\(Text(" · \(list.count)").foregroundStyle(Glow.inkSoft).fontWeight(.semibold))")
+                            .font(Glow.body(15, weight: .heavy))
+                        Text(state.detail).font(Glow.body(12, weight: .regular)).foregroundStyle(Glow.inkSoft)
+                    }
+                    Spacer()
+                    if state == .focus {
+                        Text("\(CapacityModel.format(list.reduce(0) { $0 + $1.weeklyTargetMinutes }))/wk")
+                            .font(Glow.body(12, weight: .heavy)).foregroundStyle(Glow.inkSoft)
+                    }
+                    if collapsible {
+                        Image(systemName: open ? "chevron.up" : "chevron.down")
+                            .font(.system(size: 12, weight: .bold)).foregroundStyle(Glow.inkSoft)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .allowsHitTesting(collapsible)
+            .padding(.bottom, open ? 4 : 0)
+
+            if open {
+                ForEach(list, id: \.id) { goal in
+                    goalRow(goal, state: state, status: statuses[goal.id] ?? goal.cardStatus())
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, open ? 6 : 12)
+        .glowCard(radius: 18)
+    }
+
+    private func goalRow(_ goal: Goal, state: GoalFocus, status: GoalCardStatus) -> some View {
+        let session = todaySessions.first { $0.goal?.id == goal.id }
+        let progress: String = switch state {
+        case .alwaysOn, .focus: status.line + ((goal.intervalLists?.isEmpty == false) ? " · intervals" : "")
+        case .tickingOver: goal.isOpportunistic ? "\(goal.tickingOverLine()) · when it fits" : goal.tickingOverLine()
+        case .resting: "Paused · last \(goal.daysSinceLastSession())d ago"
+        }
+        return HStack(spacing: 12) {
+            GlowGlyphTile(symbol: goal.glowSymbol, theme: goal.glowTheme, size: 38)
+            VStack(alignment: .leading, spacing: 5) {
+                Text(goal.title).font(Glow.heading(15)).lineLimit(2)
+                HStack(spacing: 6) {
+                    if state == .alwaysOn {
+                        FocusPill(state: .alwaysOn, interactive: false)
+                    } else {
+                        Button { stateSheetGoal = goal } label: { FocusPill(state: state) }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("\(state.label). Change focus")
+                    }
+                    Text(progress).font(Glow.body(12)).foregroundStyle(Glow.inkSoft).lineLimit(1)
+                    if state == .focus && status.isBehind {
+                        Text("CATCH UP").font(Glow.label(8.5)).tracking(0.8)
+                            .padding(.horizontal, 5).padding(.vertical, 2)
+                            .foregroundStyle(Glow.onInk)
+                            .background(Glow.bad, in: Capsule())
+                            .fixedSize()
+                    }
+                }
+                if state == .focus && status.hasPace {
+                    GlowPaceBar(fraction: status.fraction, track: Glow.paper2, fill: goal.glowTheme.accent, height: 4)
+                }
+            }
+            Spacer(minLength: 0)
+            if let session, state != .resting {
+                GlowPlayButton(theme: goal.glowTheme, style: .gradient, size: 40,
+                               isRunning: session.id == activeSessionID,
+                               isTick: status.isTick, progress: state == .focus || state == .alwaysOn ? status.fraction : nil) { onPlay(session) }
+            }
+        }
+        .padding(.vertical, 11)
+        .overlay(alignment: .top) { Rectangle().fill(Glow.hairline).frame(height: 1) }
+        .opacity(state == .resting ? 0.55 : 1)
+        .glowZoomSource(id: session?.id ?? goal.id, in: zoomNamespace, radius: 16)
+        .contentShape(Rectangle())
+        .onTapGesture { if let session { onOpen(session) } }
     }
 
     private func summaryTile(_ label: String, _ value: String) -> some View {
@@ -180,7 +272,7 @@ private struct MomentCard: View {
                 HStack(spacing: -6) {
                     ForEach(members.prefix(3), id: \.id) { g in
                         GlowGlyphTile(symbol: g.glowSymbol, theme: g.glowTheme, size: 28)
-                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(.white, lineWidth: 2))
+                            .overlay(RoundedRectangle(cornerRadius: 9).strokeBorder(Glow.card, lineWidth: 2))
                     }
                     Text("  \(members.first?.title ?? "") first\(members.count > 3 ? " · +\(members.count - 3)" : "")")
                         .font(Glow.body(12, weight: .bold)).foregroundStyle(Glow.inkSoft)
@@ -196,16 +288,17 @@ private struct MomentCard: View {
 
     private func typeLabel(_ c: MomentCondition) -> String {
         switch c {
-        case .place: "LOCATION"
-        case .timeWindow: "TIME OF DAY"
-        case .weather: "WEATHER"
+        case .place, .places: "LOCATION"
+        case .timeWindow, .timeWindows: "TIME OF DAY"
+        case .weather, .weathers: "WEATHER"
         case .freeGap, .afterMeetingEnds: "CALENDAR"
         case .wfhDay: "WORK FROM HOME"
-        case .focus: "FOCUS"
+        case .focus, .focuses: "FOCUS"
         case .ringsBelow: "ACTIVITY"
-        case .mood: "HOW YOU FEEL"
+        case .mood, .moods: "HOW YOU FEEL"
         case .beforeBedtime: "WIND DOWN"
-        case .afterGoalCompleted: "AFTER A GOAL"
+        case .afterGoalCompleted, .afterGoalProgress: "AFTER A GOAL"
+        case .duringGoal: "DURING A GOAL"
         }
     }
 }
@@ -250,5 +343,57 @@ struct FlowLayoutV2: Layout {
             x += s.width + spacing
             rowH = max(rowH, s.height)
         }
+    }
+}
+
+
+// MARK: - Focus state sheet (README §18.4)
+
+/// Three options, each showing the resulting weekly focus load.
+struct FocusStateSheet: View {
+    let goal: Goal
+    let goals: [Goal]
+    let freeMinutes: Int
+    var onPick: (GoalFocus) -> Void
+
+    var body: some View {
+        let current = goal.focusState
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 10) {
+                GlowGlyphTile(symbol: goal.glowSymbol, theme: goal.glowTheme, size: 34)
+                Text(goal.title).font(Glow.heading(17)).lineLimit(1)
+            }
+            .padding(.bottom, 6)
+            ForEach([GoalFocus.focus, .tickingOver, .resting], id: \.self) { state in
+                let preview = load(if: state)
+                Button { onPick(state) } label: {
+                    HStack(spacing: 10) {
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(state.label).font(Glow.body(15, weight: .heavy)).foregroundStyle(Glow.ink)
+                            Text(state.detail).font(Glow.body(12, weight: .regular)).foregroundStyle(Glow.inkSoft)
+                        }
+                        Spacer()
+                        Text("\(CapacityModel.format(preview))/wk")
+                            .font(Glow.body(12, weight: .heavy))
+                            .foregroundStyle(preview > freeMinutes ? Glow.bad : Glow.good)
+                    }
+                    .padding(12)
+                    .background(current == state ? goal.glowTheme.tint : Glow.card,
+                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                .accessibilityAddTraits(current == state ? .isSelected : [])
+            }
+        }
+        .padding(18)
+        .frame(maxHeight: .infinity, alignment: .top)
+        .background(Glow.paper.ignoresSafeArea())
+    }
+
+    /// The focus load if this goal moved to `state`.
+    private func load(if state: GoalFocus) -> Int {
+        var states = Dictionary(goals.map { ($0.id, $0.focusState) }, uniquingKeysWith: { a, _ in a })
+        states[goal.id] = state
+        return CapacityModel.load(goals, states: states)
     }
 }

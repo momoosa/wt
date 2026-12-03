@@ -65,7 +65,7 @@ struct MomentEditorView: View {
                     )) {
                         Label("All \(theme.displayName)", systemImage: theme.symbol)
                     }
-                    .tint(theme.ink)
+                    .tint(theme.accent)
                 }
             } header: {
                 Text("Whole themes")
@@ -91,7 +91,7 @@ struct MomentEditorView: View {
                             }
                             Spacer()
                             Image(systemName: included ? "checkmark.circle.fill" : "circle")
-                                .foregroundStyle(included ? goal.glowTheme.ink : Glow.inkDim)
+                                .foregroundStyle(included ? goal.glowTheme.accent : Glow.inkDim)
                         }
                     }
                 }
@@ -194,6 +194,10 @@ private struct ConditionRow: View {
             Picker(selection: Binding(get: { id }, set: { condition = .afterGoalCompleted(goalID: $0, withinMinutes: within) })) {
                 ForEach(goals, id: \.id) { Text($0.title).tag($0.id) }
             } label: { Label("After", systemImage: condition.symbol) }
+
+        // Built in the moment builder (README §19); the list shows them read-only.
+        case .places, .weathers, .timeWindows, .moods, .focuses, .duringGoal, .afterGoalProgress:
+            Label(condition.label, systemImage: condition.symbol)
         }
     }
 

@@ -10,6 +10,9 @@ public final class IntervalList {
     public var name: String = ""
     /// The order index of the IntervalList.
     public var orderIndex: Int = 0
+    /// JSON of the editor's layout (steps + repeat groups) so the v2 goal editor
+    /// can reopen groups. `intervals` stays the flat, expanded play order.
+    public var layoutData: Data?
     
     /// The Goal associated with this IntervalList.
     @Relationship(deleteRule: .nullify)

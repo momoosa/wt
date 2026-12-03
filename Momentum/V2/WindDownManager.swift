@@ -230,7 +230,7 @@ struct WindDownView: View {
                                 if on { manager.settings.screenFreeGoalIDs.insert(goal.id) } else { manager.settings.screenFreeGoalIDs.remove(goal.id) }
                             }
                         ))
-                        .tint(goal.glowTheme.ink)
+                        .tint(goal.glowTheme.control)
                     }
                 }
             }

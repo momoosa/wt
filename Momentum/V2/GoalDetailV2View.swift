@@ -29,6 +29,7 @@ struct GoalDetailV2View: View {
 
     private var theme: GlowTheme { goal.glowTheme }
     private var pace: WeeklyPace { goal.weeklyPace() }
+    private var status: GoalCardStatus { goal.cardStatus() }
 
     var body: some View {
         ScrollView {
@@ -90,11 +91,20 @@ struct GoalDetailV2View: View {
                     Text(theme.displayName).font(Glow.heading(16))
                 }
                 Spacer()
-                Text(pace.isBehind ? "CATCH UP" : "ON PACE")
-                    .font(Glow.label(10)).tracking(1.2)
-                    .padding(.horizontal, 9).padding(.vertical, 5)
-                    .foregroundStyle(pace.isBehind ? Glow.bad : theme.ink)
-                    .background(.white.opacity(0.7), in: Capsule())
+                if goal.focusState == .tickingOver || goal.focusState == .resting {
+                    // Not in focus: no pace judgement (README §18.1).
+                    Text(goal.focusState.label.uppercased())
+                        .font(Glow.label(10)).tracking(1.2)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .foregroundStyle(theme.ink.opacity(0.8))
+                        .background(.white.opacity(0.5), in: Capsule())
+                } else if status.hasPace || status.isCritical {
+                    Text(status.isCritical ? "IMPORTANT" : (status.isBehind ? "CATCH UP" : "ON PACE"))
+                        .font(Glow.label(10)).tracking(1.2)
+                        .padding(.horizontal, 9).padding(.vertical, 5)
+                        .foregroundStyle(status.isBehind || status.isCritical ? Color(glowHex: 0xC0392B) : theme.ink)
+                        .background(.white.opacity(0.7), in: Capsule())
+                }
             }
 
             Text(goal.title)
@@ -103,8 +113,10 @@ struct GoalDetailV2View: View {
                 .minimumScaleFactor(0.8)
 
             VStack(alignment: .leading, spacing: 6) {
-                GlowPaceBar(fraction: pace.fraction, fill: theme.ink, height: 8)
-                Text("\(pace.percent)% OF THIS WEEK · \(WeeklyPace.format(pace.done, unit: pace.unit, withUnit: false)) / \(WeeklyPace.format(pace.target, unit: pace.unit))".uppercased())
+                GlowPaceBar(fraction: status.kind == nil ? pace.fraction : status.fraction, fill: theme.ink, height: 8)
+                Text(status.kind == nil
+                     ? "\(pace.percent)% OF THIS WEEK · \(WeeklyPace.format(pace.done, unit: pace.unit, withUnit: false)) / \(WeeklyPace.format(pace.target, unit: pace.unit))".uppercased()
+                     : status.line.uppercased())
                     .font(Glow.label(10)).tracking(1.1).opacity(0.8)
             }
 
@@ -163,13 +175,13 @@ struct GoalDetailV2View: View {
     private var startButton: some View {
         Button(action: onStart) {
             HStack(spacing: 10) {
-                Image(systemName: isRunning ? "pause.fill" : "play.fill")
-                Text(isRunning ? "PAUSE SESSION" : "START SESSION").tracking(1.2)
+                Image(systemName: status.isTick ? "checkmark" : (isRunning ? "pause.fill" : "play.fill"))
+                Text(status.isTick ? "LOG IT" : (isRunning ? "PAUSE SESSION" : "START SESSION")).tracking(1.2)
             }
             .font(Glow.heading(16))
-            .foregroundStyle(.white)
+            .foregroundStyle(theme.onControl)
             .frame(maxWidth: .infinity, minHeight: 60)
-            .background(theme.ink, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+            .background(theme.control, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
     }
@@ -304,7 +316,7 @@ struct GoalDetailV2View: View {
                 HStack(spacing: 10) {
                     Image(systemName: moment.conditions.first?.symbol ?? "sparkles")
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(theme.ink)
+                        .foregroundStyle(theme.accent)
                         .frame(width: 30, height: 30)
                         .background(theme.tint, in: Circle())
                     VStack(alignment: .leading, spacing: 2) {
@@ -340,7 +352,7 @@ struct GoalDetailV2View: View {
 
     private var unlocksRow: some View {
         HStack(spacing: 10) {
-            Image(systemName: "key.fill").foregroundStyle(theme.ink)
+            Image(systemName: "key.fill").foregroundStyle(theme.accent)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Unlocks while you work").font(Glow.body(14, weight: .bold))
                 Text(PairedAppsManager.shared.hasPairing(for: theme)
@@ -387,7 +399,7 @@ struct InsightCardV2: View {
                     Button(action: onAccept) {
                         Text(insight.actionTitle)
                             .font(Glow.body(14, weight: .heavy))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(Glow.onInk)
                             .padding(.horizontal, 16).padding(.vertical, 11)
                             .background(Glow.ink, in: Capsule())
                     }

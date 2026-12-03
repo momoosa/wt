@@ -21,19 +21,51 @@ extension Color {
             opacity: opacity
         )
     }
+
+    /// Follows the system appearance: `light` in light mode, `dark` in dark mode.
+    static func glow(_ light: UInt32, _ dark: UInt32, lightOpacity: Double = 1, darkOpacity: Double = 1) -> Color {
+        Color(uiColor: UIColor { traits in
+            traits.userInterfaceStyle == .dark
+                ? UIColor(glowHex: dark, alpha: darkOpacity)
+                : UIColor(glowHex: light, alpha: lightOpacity)
+        })
+    }
+
+    static func glow(light: Color, dark: Color) -> Color {
+        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+    }
+}
+
+extension UIColor {
+    convenience init(glowHex hex: UInt32, alpha: Double = 1) {
+        self.init(red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+                  blue: CGFloat(hex & 0xFF) / 255, alpha: alpha)
+    }
 }
 
 // MARK: - Neutrals, accent, type
 
+/// Light values are README §4. Dark is the "Graphite" direction (§4.6): surfaces go
+/// dark, text goes light; theme gradients and the sunset accent stay the same.
 enum Glow {
-    static let ink = Color(glowHex: 0x1C1C1E)
-    static let inkSoft = Color(glowHex: 0x6E6E73)
-    static let inkDim = Color(glowHex: 0x1C1C1E, opacity: 0.28)
-    static let paper = Color(glowHex: 0xF4F4F7)
-    static let paper2 = Color(glowHex: 0xE7E7EC)
-    static let hairline = Color(glowHex: 0x1C1C1E, opacity: 0.08)
-    static let good = Color(glowHex: 0x2E8B57)
-    static let bad = Color(glowHex: 0xC0392B)
+    static let ink = Color.glow(0x1C1C1E, 0xF2F2F4)
+    static let inkSoft = Color.glow(0x6E6E73, 0xF2F2F4, darkOpacity: 0.62)
+    static let inkDim = Color.glow(0x1C1C1E, 0xF2F2F4, lightOpacity: 0.28, darkOpacity: 0.3)
+    /// Text / glyphs on a solid `ink` fill (Save, Done pills).
+    static let onInk = Color.glow(0xFFFFFF, 0x141416)
+    /// App background.
+    static let paper = Color.glow(0xF4F4F7, 0x141416)
+    /// Tracks, rest segments, quiet fills.
+    static let paper2 = Color.glow(0xE7E7EC, 0x2E2E33)
+    /// Cards and fields that sit on paper (white in light mode).
+    static let card = Color.glow(0xFFFFFF, 0x232326)
+    static let hairline = Color.glow(0x1C1C1E, 0xFFFFFF, lightOpacity: 0.08, darkOpacity: 0.09)
+    static let good = Color.glow(0x2E8B57, 0x5FCB93)
+    static let bad = Color.glow(0xC0392B, 0xFF6F61)
+    /// Translucent chips and tracks on paper or Today's sky.
+    static let frost = Color.glow(0xFFFFFF, 0xFFFFFF, lightOpacity: 0.65, darkOpacity: 0.1)
+    /// Soft red behind critical copy and destructive buttons.
+    static let badTint = Color.glow(0xFDECEA, 0x4F2927)
 
     /// "Sunset" accent — primary CTAs, new-goal button, app icon.
     static let accent = LinearGradient(
@@ -41,8 +73,8 @@ enum Glow {
         startPoint: .topLeading, endPoint: .bottomTrailing
     )
 
-    static let cardShadow = Color(red: 60 / 255, green: 40 / 255, blue: 30 / 255).opacity(0.12)
-    static let heroShadow = Color(red: 60 / 255, green: 40 / 255, blue: 30 / 255).opacity(0.18)
+    static let cardShadow = Color.glow(0x3C281E, 0x000000, lightOpacity: 0.12, darkOpacity: 0.35)
+    static let heroShadow = Color.glow(0x3C281E, 0x000000, lightOpacity: 0.18, darkOpacity: 0.45)
 
     /// Uppercase 10–11 pt labels with wide tracking.
     static func label(_ size: CGFloat = 10.5) -> Font { .system(size: size, weight: .heavy) }
@@ -96,17 +128,29 @@ enum GlowTheme: String, CaseIterable, Identifiable {
     }
 
     /// Light fills: row icons, selected states.
+    /// Light fills: row icons, chips, selected states. In dark mode, the theme
+    /// colour blended into the card colour. Put `accent` on top, never `ink`.
     var tint: Color {
         switch self {
-        case .focus: Color(glowHex: 0xFFE4D2)
-        case .learn: Color(glowHex: 0xE3D9FF)
-        case .move: Color(glowHex: 0xD4F2E0)
-        case .create: Color(glowHex: 0xFFEBC1)
-        case .meditate: Color(glowHex: 0xD6E5FF)
-        case .chores: Color(glowHex: 0xDEEEC4)
-        case .side: Color(glowHex: 0xFFCAE0)
+        case .focus: Color.glow(0xFFE4D2, 0x5C4341)
+        case .learn: Color.glow(0xE3D9FF, 0x43425C)
+        case .move: Color.glow(0xD4F2E0, 0x3F5452)
+        case .create: Color.glow(0xFFEBC1, 0x5C493C)
+        case .meditate: Color.glow(0xD6E5FF, 0x474B5C)
+        case .chores: Color.glow(0xDEEEC4, 0x485348)
+        case .side: Color.glow(0xFFCAE0, 0x584050)
         }
     }
+
+    /// Theme colour for text, icons and bars on paper, cards or `tint`:
+    /// `ink` in light mode, the gradient's light end in dark mode.
+    /// (On the theme gradient itself, keep using `ink` — it's the same in both modes.)
+    var accent: Color { Color.glow(light: ink, dark: stops[0]) }
+
+    /// Solid controls on paper or cards: selected chips, toggles, primary buttons.
+    var control: Color { Color.glow(light: ink, dark: stops[1]) }
+    /// Text / glyphs on `control`.
+    var onControl: Color { Color.glow(light: .white, dark: ink) }
 
     var gradient: LinearGradient {
         LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing)
@@ -132,7 +176,9 @@ extension Goal {
     /// Maps the existing tag / theme preset / title onto one of the seven v2 themes.
     /// Replace with a stored property once the v2 model lands (docs/V2_IMPLEMENTATION.md).
     var glowTheme: GlowTheme {
-        GlowTheme.infer(
+        // A theme picked in the v2 goal editor wins over inference.
+        if let picked = GoalV2Store.shared.theme(for: id) { return picked }
+        return GlowTheme.infer(
             tagTitle: primaryTag?.title,
             themeID: primaryTag?.themeID ?? themeID,
             goalTitle: title

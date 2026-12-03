@@ -90,7 +90,7 @@ struct DayStripView: View {
                 let w = geo.size.width
                 ZStack(alignment: .leading) {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
-                        .fill(Color.white.opacity(0.6))
+                        .fill(Glow.frost)
 
                     // Free gaps, tinted with the goal that fits.
                     ForEach(Array(gaps.prefix(3).enumerated()), id: \.element.id) { index, gap in

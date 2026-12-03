@@ -371,3 +371,33 @@ extension WeatherManager {
         return condition.icon
     }
 }
+
+// MARK: - Moment vocabulary (README §19.4: Sunny · Dry · Rainy · Cold · Warm)
+
+extension WeatherManager {
+    /// Every moment weather tag the current reading earns; nil without weather.
+    var currentMomentTags: Set<MomentWeather>? {
+        guard let w = currentWeather else { return nil }
+        return Self.momentTags(w.condition, isDaylight: w.isDaylight, celsius: w.temperature.converted(to: .celsius).value)
+    }
+
+    /// The hourly forecast in moment terms, for "Sunny from 14:00".
+    var momentForecastHours: [MomentForecastHour] {
+        hourlyForecast.map {
+            MomentForecastHour(start: $0.date,
+                               weather: Self.momentTags($0.condition, isDaylight: $0.isDaylight,
+                                                        celsius: $0.temperature.converted(to: .celsius).value))
+        }
+    }
+
+    static func momentTags(_ condition: WeatherKit.WeatherCondition, isDaylight: Bool, celsius: Double) -> Set<MomentWeather> {
+        let clear: Set<WeatherKit.WeatherCondition> = [.clear, .mostlyClear, .hot]
+        let wet: Set<WeatherKit.WeatherCondition> = [
+            .drizzle, .rain, .heavyRain, .freezingDrizzle, .freezingRain, .hail, .sleet, .wintryMix, .sunShowers,
+            .thunderstorms, .strongStorms, .isolatedThunderstorms, .scatteredThunderstorms, .hurricane, .tropicalStorm,
+            .snow, .heavySnow, .flurries, .blizzard, .blowingSnow, .sunFlurries,
+        ]
+        return MomentForecast.tags(isClear: clear.contains(condition), isRain: wet.contains(condition),
+                                   isDaylight: isDaylight, celsius: celsius)
+    }
+}

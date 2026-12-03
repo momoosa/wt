@@ -69,6 +69,9 @@ final class IntervalTimerManager {
         currentInterval?.kind
     }
     
+    /// The current step is a counter ("10 reps"): it waits for Done instead of counting down.
+    var currentIsCounter: Bool { currentInterval?.isCounter ?? false }
+
     var totalIntervals: Int {
         intervalSessions.count
     }
@@ -309,6 +312,8 @@ final class IntervalTimerManager {
     }
     
     private func tickPlaying() {
+        // Counter steps hold here until the user taps Done (skipToNext).
+        if currentIsCounter { return }
         guard secondsRemaining > 0 else {
             completeCurrentInterval()
             return

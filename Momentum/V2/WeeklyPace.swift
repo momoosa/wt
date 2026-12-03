@@ -41,7 +41,7 @@ struct WeeklyPace: Equatable {
             return withUnit ? "\(minutes) min" : "\(minutes)"
         }
         let n = Int(value.rounded())
-        return withUnit ? "\(n) \(unit.label)" : "\(n)"
+        return withUnit ? "\(n.formatted()) \(unit.label)" : n.formatted()
     }
 }
 
@@ -96,5 +96,12 @@ extension GoalSession {
         return "\(max(Int((remaining / 60).rounded()), 1))m"
     }
 
-    var v2IsDone: Bool { markedComplete || hasMetDailyTarget }
+    /// Rhythm-aware for goals saved through the v2 editor (a 3×/week goal is done
+    /// for today after one full session, a counter after its last tick); otherwise
+    /// the legacy daily target.
+    var v2IsDone: Bool {
+        if markedComplete { return true }
+        if let byRhythm = goal?.isDoneToday() { return byRhythm }
+        return hasMetDailyTarget
+    }
 }
