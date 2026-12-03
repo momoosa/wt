@@ -359,6 +359,10 @@ struct GoalDraft: Equatable {
     var screenFree = false
     var nudges = true
     var health = false
+    /// What Apple Health reads into this goal.
+    var healthMetric: HealthKitMetric = .workoutTime
+    /// Daily amount for a counted metric (steps, kcal).
+    var metricTarget = 6000
     /// "Covers one missed day of {goal}".
     var linkedGoalID: UUID?
     /// README §18.7 — Focus / Ticking over / Resting (critical goals are Always on).
@@ -532,6 +536,22 @@ struct GoalDraft: Equatable {
     }
 
     var isValid: Bool { !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
+
+    // MARK: Measured (steps, calories)
+
+    /// Tracked by a counted Health metric: a daily amount instead of a timed rhythm.
+    var isMeasured: Bool { health && healthMetric.isCountBased }
+
+    var metricUnit: String { healthMetric == .stepCount ? "steps" : "kcal" }
+
+    /// Stepper increment and a sensible starting amount for a counted metric.
+    static func metricStep(_ metric: HealthKitMetric) -> Int { metric == .stepCount ? 500 : 50 }
+    static func defaultTarget(_ metric: HealthKitMetric) -> Int { metric == .stepCount ? 6000 : 400 }
+
+    /// The default metric for a theme when Health is switched on.
+    static func defaultMetric(for theme: GlowTheme) -> HealthKitMetric {
+        theme == .meditate ? .mindfulMinutes : .workoutTime
+    }
 }
 
 // MARK: - Moment phrases

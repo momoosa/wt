@@ -90,10 +90,14 @@ enum V2Tick {
 
 extension Goal {
     var v2Settings: GoalV2Settings? { GoalV2Store.shared.settings(for: id) }
+    /// The v2 rhythm, for goals measured in time. Step and calorie goals keep a daily
+    /// count target (legacy fields) even when saved through the v2 editor — their
+    /// theme, limits and nudges still come from `v2Settings`.
+    var rhythmSettings: GoalV2Settings? { targetUnit.isTimeBased ? v2Settings : nil }
     var isTickGoal: Bool { v2Settings?.session == .tick }
 
     func cardStatus(now: Date = .now) -> GoalCardStatus {
-        guard let settings = v2Settings else {
+        guard let settings = rhythmSettings else {
             let pace = weeklyPace(now: now)
             var behind = pace.isBehind
             // Promoted on certain days only: judge the pace against those days.
@@ -144,7 +148,7 @@ extension Goal {
     /// weekly rhythm across every day). Weekly-minutes goals use one session.
     func liveActivityTarget(now: Date = .now) -> TimeInterval? {
         guard targetUnit.isTimeBased else { return nil }
-        let settings = v2Settings
+        let settings = rhythmSettings
         if let target = todayProgress(settings: settings, now: now)?.target, target > 0 {
             return Double(target) * 60
         }
@@ -186,7 +190,7 @@ extension Goal {
     /// nil for rhythms without a per-day amount (weekly minutes, counters, fixed times).
     func nextPlan(now: Date) -> String? {
         let calendar = Calendar.current
-        let settings = v2Settings
+        let settings = rhythmSettings
         func amount(_ weekday: Int) -> String?? {
             if let settings {
                 guard settings.session != .tick else { return .some(nil) }
@@ -304,7 +308,7 @@ extension Goal {
     }
 
     func rhythmEvaluation(now: Date = .now) -> RhythmEvaluation {
-        guard let settings = v2Settings else {
+        guard let settings = rhythmSettings else {
             return RhythmEvaluation(status: cardStatus(now: now), doneToday: nil, nextCounterPrompt: nil)
         }
         let (p, clock) = rhythmProgress(settings, now: now)
@@ -324,7 +328,7 @@ extension Goal {
 
     /// Done for today, judged by the rhythm. nil for goals never saved through the v2 editor.
     func isDoneToday(now: Date = .now) -> Bool? {
-        guard let settings = v2Settings else { return nil }
+        guard let settings = rhythmSettings else { return nil }
         return isDoneToday(settings, now: now)
     }
 

@@ -172,6 +172,7 @@ class HealthKitSyncService {
             for data in fetchedData {
                 if let session = sessions.first(where: { $0.goal?.id == data.goal.id }) {
                     AppLogger.healthKit.info("  - Updating session for goal '\(data.goal.title)'")
+                    untagOwnSessions(for: data.goal, day: day)
                     session.updateHealthKitTime(data.duration)
 
                     if let value = data.primaryMetricValue {
@@ -201,6 +202,18 @@ class HealthKitSyncService {
             totalDurationImported: totalDurationImported,
             errors: syncErrors
         )
+    }
+
+    /// Sessions this app timed and wrote to Health used to be tagged as imports, so
+    /// the clean-up in `syncHistoricalSessions` deleted them (imports skip this app's
+    /// own samples) and `elapsedTime` ignored the goal's external Health time.
+    /// Imports are always titled "<metric> - <source>"; anything else tagged is ours.
+    private func untagOwnSessions(for goal: Goal, day: Day) {
+        let importPrefix = "\(goal.healthKitMetric?.displayName ?? "") - "
+        for own in day.historicalSessions ?? []
+        where own.healthKitType != nil && own.goalIDs.contains(goal.id.uuidString) && !own.title.hasPrefix(importPrefix) {
+            own.setHealthKitType(nil)
+        }
     }
 
     /// Sync historical sessions from HealthKit samples

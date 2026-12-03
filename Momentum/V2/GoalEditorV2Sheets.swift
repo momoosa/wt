@@ -103,7 +103,44 @@ struct EditorSheetContent: View {
             case .moments: momentsSheet
             case .limits: LimitsSheet(limits: $draft.limits, theme: th)
             case .link: linkSheet
+            case .healthMetric: healthMetricSheet
+            case .metricTarget: metricTargetSheet
             }
+        }
+    }
+
+    // MARK: Apple Health
+
+    private var healthMetricSheet: some View {
+        ScrollView {
+            VStack(spacing: 6) {
+                ForEach(HealthKitMetric.allCases) { metric in
+                    EditorChoiceRow(title: metric.displayName,
+                                    subtitle: metric.isCountBased ? "A daily count — no timer" : "Minutes count toward the rhythm",
+                                    selected: draft.healthMetric == metric, theme: th) {
+                        if metric.isCountBased && metric != draft.healthMetric {
+                            draft.metricTarget = GoalDraft.defaultTarget(metric)
+                        }
+                        draft.healthMetric = metric
+                        close()
+                    }
+                }
+            }
+        }
+        .frame(maxHeight: 420)
+    }
+
+    private var metricTargetSheet: some View {
+        let step = GoalDraft.metricStep(draft.healthMetric)
+        let presets = draft.healthMetric == .stepCount ? [4000, 6000, 8000, 10000, 12000] : [200, 300, 400, 500, 700]
+        return VStack(alignment: .leading, spacing: 10) {
+            EditorStepper(value: Binding(get: { max(1, draft.metricTarget / step) },
+                                         set: { draft.metricTarget = $0 * step }),
+                          range: 1...(draft.healthMetric == .stepCount ? 60 : 40), theme: th) {
+                "\(($0 * step).formatted()) \(draft.metricUnit)"
+            }
+            EditorPresets(values: presets, selection: draft.metricTarget, theme: th,
+                          label: { $0.formatted() }) { draft.metricTarget = $0 }
         }
     }
 

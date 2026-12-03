@@ -28,6 +28,7 @@ struct NowPlayingV2View: View {
     @State private var listOverride: Bool?
     /// Swipe down to minimise.
     @State private var dragOffset: CGFloat = 0
+    @State private var showChecklist = false
     @Query private var allGoals: [Goal]
 
     /// Goals offered by "while I'm doing {this goal}" moments (README §19.7) —
@@ -85,6 +86,9 @@ struct NowPlayingV2View: View {
                     if let pair = pairings.first {
                         pairPill(pair).padding(.bottom, 10)
                     }
+                    if let goal = session.goal, !(goal.checklistItems ?? []).isEmpty {
+                        checklistPill.padding(.bottom, 10)
+                    }
                     controls
                     if session.goal?.screenTimeBlockingEnabled == true {
                         unlockPill.padding(.top, 14)
@@ -137,6 +141,33 @@ struct NowPlayingV2View: View {
     }
 
     // MARK: Pieces
+
+    /// "Checklist · 2 of 5" — opens today's checklist over the timer.
+    private var checklistPill: some View {
+        let list = session.checklist ?? []
+        let done = list.filter(\.isCompleted).count
+        return Button { showChecklist = true } label: {
+            HStack(spacing: 6) {
+                Image(systemName: done == list.count && !list.isEmpty ? "checkmark.circle.fill" : "checklist")
+                    .font(.system(size: 12, weight: .bold))
+                Text("Checklist · \(done) of \(max(list.count, session.goal?.checklistItems?.count ?? 0))")
+                    .font(Glow.body(12.5, weight: .heavy))
+            }
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(.white.opacity(0.45), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .sheet(isPresented: $showChecklist) {
+            if let goal = session.goal {
+                ScrollView {
+                    ChecklistCardV2(goal: goal, session: session).padding(16)
+                }
+                .background(Glow.paper.ignoresSafeArea())
+                .presentationDetents([.medium, .large])
+                .presentationDragIndicator(.visible)
+            }
+        }
+    }
 
     private func pairPill(_ goal: Goal) -> some View {
         HStack(spacing: 6) {

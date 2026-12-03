@@ -10,6 +10,7 @@
 
 import SwiftUI
 import Charts
+import SwiftData
 import MomentumKit
 
 struct GoalDetailV2View: View {
@@ -23,6 +24,8 @@ struct GoalDetailV2View: View {
     var onAllDetails: () -> Void
 
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.modelContext) private var modelContext
+    @State private var confirmDelete = false
     @State private var moments = MomentStore.shared
     @State private var dismissedInsight = false
     @State private var acceptedInsight = false
@@ -47,7 +50,9 @@ struct GoalDetailV2View: View {
                                   onDismiss: { withAnimation { dismissedInsight = true } })
                 }
 
+                ChecklistCardV2(goal: goal, session: session)
                 weekBars
+                GoalHistoryCardV2(goal: goal)
                 waitsFor
                 if let list = goal.intervalLists?.sorted(by: { $0.orderIndex < $1.orderIndex }).first,
                    let intervals = list.intervals, !intervals.isEmpty {
@@ -75,8 +80,37 @@ struct GoalDetailV2View: View {
                 Menu {
                     Button("Edit goal", systemImage: "pencil", action: onEdit)
                     Button("All details", systemImage: "list.bullet", action: onAllDetails)
+                    Divider()
+                    Button("Archive goal", systemImage: "archivebox", action: archive)
+                        .disabled(isRunning)
+                    Button("Delete goal", systemImage: "trash", role: .destructive) { confirmDelete = true }
+                        .disabled(isRunning)
                 } label: { Image(systemName: "ellipsis") }
             }
+        }
+        .confirmationDialog("Delete “\(goal.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
+            Button("Delete goal and its history", role: .destructive, action: delete)
+            Button("Archive instead") { archive() }
+        } message: {
+            Text("This removes every session logged for it and can't be undone. Archiving hides it and keeps the history.")
+        }
+    }
+
+    /// Hidden from Today and Goals; restore it from Goals → Archived.
+    private func archive() {
+        GoalManager.toggleArchive(goal, context: modelContext)
+        NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: "“\(goal.title)” archived")
+        dismiss()
+    }
+
+    /// Leave the screen first — it reads the goal and session being deleted.
+    private func delete() {
+        let goal = goal, context = modelContext, title = goal.title
+        dismiss()
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(400))
+            GoalManager.delete(goal, from: context)
+            NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: "“\(title)” deleted")
         }
     }
 

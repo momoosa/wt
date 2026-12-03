@@ -732,14 +732,15 @@ public final class SessionTimerManager {
            let historicalSession = historicalSession {
             Task { @MainActor in
                 do {
-                    let healthKitID = try await healthKitManager.writeSession(
+                    _ = try await healthKitManager.writeSession(
                         metric: metric,
                         startDate: startDate,
                         endDate: endDate
                     )
                     
-                    // Store the HealthKit ID so we know this came from us
-                    historicalSession.setHealthKitType(metric.rawValue)
+                    // Stays a Momentum session (healthKitType nil). Tagging it as a Health
+                    // import made the next sync delete it: imports skip this app's own
+                    // samples, so it looked like it had been removed from Health.
                     historicalSession.needsHealthKitRecord = false
                     
                     AppLogger.healthKit.info("Wrote session to HealthKit: \(metric.displayName)")

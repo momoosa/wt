@@ -108,6 +108,13 @@ enum GoalEditorV2Saver {
         }
         d.screenFree = WindDownManager.shared.settings.screenFreeGoalIDs.contains(goal.id)
         d.health = goal.healthKitSyncEnabled
+        d.healthMetric = goal.healthKitMetric ?? GoalDraft.defaultMetric(for: d.theme)
+        if goal.targetUnit == .steps || goal.targetUnit == .kilocalories {
+            d.health = true
+            if !d.healthMetric.isCountBased { d.healthMetric = goal.targetUnit == .steps ? .stepCount : .activeEnergyBurned }
+            let amount = Int(goal.unifiedDailyTarget.rounded())
+            d.metricTarget = amount > 0 ? amount : GoalDraft.defaultTarget(d.healthMetric)
+        }
         d.focusState = goal.focusState == .alwaysOn ? .focus : goal.focusState
         return d
     }
@@ -143,13 +150,11 @@ enum GoalEditorV2Saver {
         }
 
         writeSchedule(d, to: goal)
-        writeLegacyTarget(d, to: goal)
+        if d.isMeasured { writeMeasuredTarget(d, to: goal) } else { writeLegacyTarget(d, to: goal) }
         writeIntervals(d, to: goal, context: context)
 
         goal.healthKitSyncEnabled = d.health
-        if d.health && goal.healthKitMetric == nil {
-            goal.healthKitMetric = d.theme == .meditate ? .mindfulMinutes : .workoutTime
-        }
+        if d.health { goal.healthKitMetric = d.healthMetric }
 
         // Screen-free lives with wind-down (ranks first while resting).
         var wind = WindDownManager.shared.settings
@@ -195,6 +200,16 @@ enum GoalEditorV2Saver {
             goal.setTimes(limitTimes ?? (existing.isEmpty ? Set(TimeOfDay.allCases) : existing), forWeekday: weekday)
             if goal.dayAvailability(for: weekday) == .never { goal.setDayAvailability(.open, for: weekday) }
         }
+    }
+
+    /// Steps / calories: a daily count from Health. Today and the status line read
+    /// these legacy fields (see `Goal.rhythmSettings`).
+    private static func writeMeasuredTarget(_ d: GoalDraft, to goal: Goal) {
+        goal.targetUnit = d.healthMetric == .stepCount ? .steps : .kilocalories
+        goal.unifiedDailyTarget = Double(max(1, d.metricTarget))
+        goal.perDayTargets.removeAll()
+        goal.targetPeriod = .day
+        goal.sessionCount = 1
     }
 
     /// Writes unifiedDailyTarget & co. so the weekly sum matches the rhythm.

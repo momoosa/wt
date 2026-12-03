@@ -166,7 +166,7 @@ struct GoalDescribeV2View: View {
 
 enum EditorSheet: Hashable, Identifiable {
     case name, theme, rhythm, count, measure, weekly, minutes, perWeek, perDay, spacing, time, session
-    case intervals, step(IntervalItem.Path), moments, limits, link
+    case intervals, step(IntervalItem.Path), moments, limits, link, healthMetric, metricTarget
     var id: Self { self }
 }
 
@@ -324,10 +324,13 @@ struct GoalEditorV2View: View {
             }
             .padding(.bottom, 10)
 
-            EditorSentence(draft: draft, open: open)
-            EditorSessionLine(draft: draft, open: open)
-
-            missBox.padding(.top, 14)
+            if draft.isMeasured {
+                measuredSentence
+            } else {
+                EditorSentence(draft: draft, open: open)
+                EditorSessionLine(draft: draft, open: open)
+                missBox.padding(.top, 14)
+            }
 
             HStack {
                 Text(draft.weeklyLoad)
@@ -340,6 +343,25 @@ struct GoalEditorV2View: View {
         }
         .padding(16)
         .glowCard(radius: 18)
+    }
+
+    /// Steps / calories: "6,000 steps a day, from Apple Health".
+    private var measuredSentence: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Button { open(.metricTarget) } label: {
+                    Text("\(draft.metricTarget.formatted()) \(draft.metricUnit)")
+                        .font(Glow.body(20, weight: .heavy))
+                        .foregroundStyle(th.accent)
+                        .padding(.horizontal, 8).padding(.vertical, 3)
+                        .background(th.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                }
+                .buttonStyle(.plain)
+                Text("a day").font(Glow.body(20, weight: .heavy))
+            }
+            Text("Counted from Apple Health (\(draft.healthMetric.displayName)). No timer — Today shows today's count.")
+                .font(Glow.body(12.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
+        }
     }
 
     private var missBox: some View {
@@ -444,7 +466,20 @@ struct GoalEditorV2View: View {
 
     // MARK: ③ The session
 
+    @ViewBuilder
     private var sessionCard: some View {
+        if draft.isMeasured {
+            Text("Nothing to time — Apple Health counts your \(draft.metricUnit) through the day.")
+                .font(Glow.body(12.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(16)
+                .glowCard(radius: 18)
+        } else {
+            timedSessionCard
+        }
+    }
+
+    private var timedSessionCard: some View {
         VStack(alignment: .leading, spacing: 0) {
             EditorSegmented(options: EditorSessionType.allCases, selection: draft.session, label: \.label) { type in
                 withAnimation(.snappy) { setSession(type) }
@@ -601,8 +636,24 @@ struct GoalEditorV2View: View {
             }
 
             EditorExtraRow(theme: th, icon: "heart.fill", title: "Auto-track from Apple Health",
-                           subtitle: th == .move ? "Workouts count toward this goal" : "Mindful minutes, workouts…") {
-                EditorToggle(isOn: $draft.health, theme: th)
+                           subtitle: draft.health ? "\(draft.healthMetric.displayName) counts toward this goal" : "Mindful minutes, workouts, steps…") {
+                EditorToggle(isOn: Binding(get: { draft.health }, set: { on in
+                    withAnimation(.snappy) {
+                        // First switch-on picks the theme's usual metric (mindful for meditation).
+                        if on && !draft.health && draft.healthMetric == .workoutTime {
+                            draft.healthMetric = GoalDraft.defaultMetric(for: th)
+                        }
+                        draft.health = on
+                    }
+                }), theme: th)
+            }
+            if draft.health {
+                EditorExtraRow(theme: th, icon: draft.healthMetric.symbolName, title: "Metric",
+                               subtitle: draft.healthMetric.displayName) {
+                    Image(systemName: "chevron.right").font(.system(size: 12, weight: .bold)).foregroundStyle(Glow.inkDim)
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { open(.healthMetric) }
             }
         }
         .padding(.horizontal, 16)
@@ -652,7 +703,9 @@ struct GoalEditorV2View: View {
         let all = memberships
         return EditorPreviewCard(
             draft: draft,
-            secondLine: "\(progressText) · \(draft.showsUp(firstMoment: all.first?.moment, momentCount: all.count))",
+            secondLine: draft.isMeasured
+                ? "\(draft.metricTarget.formatted()) \(draft.metricUnit) a day · from Apple Health"
+                : "\(progressText) · \(draft.showsUp(firstMoment: all.first?.moment, momentCount: all.count))",
             compact: compact
         )
     }
@@ -745,6 +798,8 @@ struct GoalEditorV2View: View {
         case .moments: "Add to a moment"
         case .limits: "Only when…"
         case .link: "Linked goal"
+        case .healthMetric: "Track from Apple Health"
+        case .metricTarget: "Every day"
         }
     }
 

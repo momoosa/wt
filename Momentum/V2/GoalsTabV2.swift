@@ -7,6 +7,7 @@
 
 import SwiftUI
 import MomentumKit
+import SwiftData
 
 struct GoalsTabV2: View {
     let goals: [Goal]
@@ -28,9 +29,16 @@ struct GoalsTabV2: View {
     @State private var capacity = CapacityModel.shared
     @State private var restingOpen = false
     @State private var stateSheetGoal: Goal?
+    @State private var archivedOpen = false
+    @State private var goalToDelete: Goal?
+    @Environment(\.modelContext) private var modelContext
 
     private var active: [Goal] {
         goals.filter { $0.status == .active }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
+    }
+
+    private var archived: [Goal] {
+        goals.filter { $0.status == .archived }.sorted { $0.title.localizedCaseInsensitiveCompare($1.title) == .orderedAscending }
     }
 
     var body: some View {
@@ -113,7 +121,79 @@ struct GoalsTabV2: View {
                     section(state, list: list, statuses: statuses)
                 }
             }
+
+            if !archived.isEmpty { archivedSection }
         }
+        .confirmationDialog("Delete “\(goalToDelete?.title ?? "")”?",
+                            isPresented: Binding(get: { goalToDelete != nil }, set: { if !$0 { goalToDelete = nil } }),
+                            titleVisibility: .visible, presenting: goalToDelete) { goal in
+            Button("Delete goal and its history", role: .destructive) {
+                withAnimation { GoalManager.delete(goal, from: modelContext) }
+                goalToDelete = nil
+            }
+            if goal.status != .archived {
+                Button("Archive instead") { setArchived(goal, true) }
+            }
+        } message: { _ in
+            Text("This removes every session logged for it and can't be undone. Archiving hides it and keeps the history.")
+        }
+    }
+
+    // MARK: Archive
+
+    private func setArchived(_ goal: Goal, _ archive: Bool) {
+        guard (goal.status == .archived) != archive else { return }
+        withAnimation(.snappy) { GoalManager.toggleArchive(goal, context: modelContext) }
+        goalToDelete = nil
+    }
+
+    /// Archived goals: off Today and out of the numbers, history kept. Collapsed by default.
+    private var archivedSection: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Button { withAnimation(.snappy) { archivedOpen.toggle() } } label: {
+                HStack(alignment: .firstTextBaseline) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(Text("Archived"))\(Text(" · \(archived.count)").foregroundStyle(Glow.inkSoft).fontWeight(.semibold))")
+                            .font(Glow.body(15, weight: .heavy))
+                        Text("Off Today and your numbers. History kept.").font(Glow.body(12, weight: .regular)).foregroundStyle(Glow.inkSoft)
+                    }
+                    Spacer()
+                    Image(systemName: archivedOpen ? "chevron.up" : "chevron.down")
+                        .font(.system(size: 12, weight: .bold)).foregroundStyle(Glow.inkSoft)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.bottom, archivedOpen ? 4 : 0)
+
+            if archivedOpen {
+                ForEach(archived, id: \.id) { goal in
+                    HStack(spacing: 12) {
+                        GlowGlyphTile(symbol: goal.glowSymbol, theme: goal.glowTheme, size: 38)
+                        Text(goal.title).font(Glow.heading(15)).lineLimit(2)
+                        Spacer(minLength: 0)
+                        Button { setArchived(goal, false) } label: {
+                            Text("Restore").font(Glow.body(12.5, weight: .heavy)).foregroundStyle(Glow.ink)
+                                .padding(.horizontal, 12).padding(.vertical, 6)
+                                .overlay(Capsule().strokeBorder(Glow.inkDim, lineWidth: 1.5))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.vertical, 11)
+                    .overlay(alignment: .top) { Rectangle().fill(Glow.hairline).frame(height: 1) }
+                    .opacity(0.8)
+                    .contentShape(Rectangle())
+                    .contextMenu {
+                        Button("Restore", systemImage: "arrow.uturn.backward") { setArchived(goal, false) }
+                        Button("Delete", systemImage: "trash", role: .destructive) { goalToDelete = goal }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, archivedOpen ? 6 : 12)
+        .glowCard(radius: 18)
     }
 
     private func section(_ state: GoalFocus, list: [Goal], statuses: [UUID: GoalCardStatus]) -> some View {
@@ -202,6 +282,12 @@ struct GoalsTabV2: View {
         .glowZoomSource(id: session?.id ?? goal.id, in: zoomNamespace, radius: 16)
         .contentShape(Rectangle())
         .onTapGesture { if let session { onOpen(session) } }
+        .contextMenu {
+            Button("Archive", systemImage: "archivebox") { setArchived(goal, true) }
+                .disabled(session?.id == activeSessionID)
+            Button("Delete", systemImage: "trash", role: .destructive) { goalToDelete = goal }
+                .disabled(session?.id == activeSessionID)
+        }
     }
 
     private func summaryTile(_ label: String, _ value: String) -> some View {

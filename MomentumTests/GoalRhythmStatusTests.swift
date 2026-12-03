@@ -142,4 +142,36 @@ struct GoalRhythmStatusTests {
         #expect(today.doneLine == "\(23_369.formatted()) steps today")
         #expect(goal.nextPlan(now: .now) == "Tomorrow morning · \(6_000.formatted()) steps")
     }
+
+    @Test func stepsGoalSavedFromV2EditorKeepsItsDailyCount() throws {
+        let context = try makeContext()
+        let (goal, session, _) = makeGoal(context)
+        var d = GoalDraft()
+        d.title = "Walk"
+        d.theme = .move
+        d.health = true
+        d.healthMetric = .stepCount
+        d.metricTarget = 8_000
+        GoalEditorV2Saver.save(d, to: goal, isNew: false, context: context)
+        session.currentValue = 3_200
+
+        #expect(goal.targetUnit == .steps)
+        #expect(goal.healthKitMetric == .stepCount)
+        #expect(goal.rhythmSettings == nil)          // the v2 rhythm doesn't apply…
+        #expect(goal.v2Settings != nil)              // …but theme & limits are kept
+        let today = try #require(goal.cardStatus().today)
+        #expect(today.target == 8_000)
+        #expect(today.short == "\(3_200.formatted()) of \(8_000.formatted()) steps")
+
+        let back = GoalEditorV2Saver.draft(for: goal, moments: [])
+        #expect(back.isMeasured)
+        #expect(back.metricTarget == 8_000)
+
+        // Switching back to a timed metric restores a timed goal.
+        var timed = back
+        timed.healthMetric = .mindfulMinutes
+        GoalEditorV2Saver.save(timed, to: goal, isNew: false, context: context)
+        #expect(goal.targetUnit == .seconds)
+        #expect(goal.rhythmSettings != nil)
+    }
 }

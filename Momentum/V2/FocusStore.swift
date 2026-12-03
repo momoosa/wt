@@ -106,7 +106,7 @@ extension Goal {
     /// What the goal asks of a week in focus (README §18.2). Counts, set times
     /// and opportunistic goals add nothing.
     var weeklyTargetMinutes: Int {
-        guard let s = v2Settings else {
+        guard let s = rhythmSettings else {
             return targetUnit.isTimeBased ? Int((unifiedWeeklyTarget / 60).rounded()) : 0
         }
         let per = max(s.perSessionMinutes ?? s.sessionMinutes, 1)
