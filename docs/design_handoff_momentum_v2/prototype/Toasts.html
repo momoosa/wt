@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8"/>
+  <meta name="viewport" content="width=device-width, initial-scale=1"/>
+  <title>Momentum — Completion toasts</title>
+  <link href="https://fonts.googleapis.com/css2?family=Inter+Tight:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <style>
+    html, body { margin: 0; padding: 0; height: 100%; background: #f0eee9; overflow: hidden; }
+    body { font-family: 'Inter Tight', -apple-system, BlinkMacSystemFont, system-ui, sans-serif; }
+    #root { width: 100%; height: 100%; }
+  </style>
+</head>
+<body>
+  <div id="root"></div>
+  <script src="https://unpkg.com/react@18.3.1/umd/react.development.js" integrity="sha384-hD6/rw4ppMLGNu3tX5cjIb+uRZ7UkRJ6BPkLpg4hAu/6onKUg4lLsHAs9EBPT82L" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/react-dom@18.3.1/umd/react-dom.development.js" integrity="sha384-u6aeetuaXnQ38mYT8rp6sbXaQe3NL9t+IBXmnYxwkUI2Hw4bsp2Wvmx4yRQF1uAm" crossorigin="anonymous"></script>
+  <script src="https://unpkg.com/@babel/standalone@7.29.0/babel.min.js" integrity="sha384-m08KidiNqLdpJqLq95G/LEi8Qvjl/xUYll3QILypMoQ65QorJ9Lvtp2RXYGBFj1y" crossorigin="anonymous"></script>
+  <script src="goals-data.js"></script>
+  <script type="text/babel" src="design-canvas.jsx"></script>
+  <script type="text/babel" src="glow-kit.jsx"></script>
+  <script type="text/babel" src="planner-sheet.jsx"></script>
+  <script type="text/babel" src="today-moment.jsx"></script>
+  <script type="text/babel" src="completion-toasts.jsx"></script>
+  <script type="text/babel" data-presets="react">
+    // Slim iPhone bezel — the directions render their own status bars, so this
+    // just gives them rounded corners + dynamic island + home indicator.
+    function PhoneBezel({ children, width = 390, height = 844, indicatorLight = false, frameColor = '#1a1a1a' }) {
+      return (
+        <div style={{
+          width: width + 14, height: height + 14, padding: 7, boxSizing: 'border-box',
+          borderRadius: 56, background: frameColor, position: 'relative',
+          boxShadow: '0 1px 1px rgba(255,255,255,0.4) inset, 0 -1px 1px rgba(0,0,0,0.4) inset, 0 24px 64px rgba(30,20,15,0.18)',
+        }}>
+          <div style={{
+            width: '100%', height: '100%', borderRadius: 48, overflow: 'hidden',
+            position: 'relative', background: '#000',
+          }}>
+            {children}
+            {/* Dynamic island */}
+            <div style={{
+              position: 'absolute', top: 11, left: '50%', transform: 'translateX(-50%)',
+              width: 122, height: 36, borderRadius: 22, background: '#000', zIndex: 200,
+              pointerEvents: 'none',
+            }}/>
+            {/* Home indicator */}
+            <div style={{
+              position: 'absolute', bottom: 8, left: '50%', transform: 'translateX(-50%)',
+              width: 134, height: 5, borderRadius: 100, zIndex: 200, pointerEvents: 'none',
+              background: indicatorLight ? 'rgba(255,255,255,0.6)' : 'rgba(0,0,0,0.28)',
+            }}/>
+          </div>
+        </div>
+      );
+    }
+
+    const PHONE_W = 390, PHONE_H = 844;
+    const ART_W = PHONE_W + 14, ART_H = PHONE_H + 14;
+
+    const T = window.TOASTS;
+
+    function Rules() {
+      const { INK, INK_SOFT } = window.GLOW_KIT;
+      const rows = [
+        ['Two levels', 'A compact toast when a goal is done for the day (ring fills, then ticks). One warmer “That’s today done” card when every focus goal with something today is satisfied — once a day.'],
+        ['When', 'Only when the completion happens while you’re in the app but not in Now playing (that has Session complete). Timer hitting its target on Today or the mini player, ✓ ticks, quick logs, Apple Health sync. Things that happened while away (widget ticks, Live Activity) arrive as one summary toast on the next open.'],
+        ['Where', 'The toast IS the planner bar, Dynamic-Island style: the bar springs upward to fit the toast (height + a little width, 0.55 s spring), its chips drop and fade out, the toast fades in from the top. When it’s done it settles back into the bar. Day done grows it taller and cross-fades it to the sunset gradient. No second floating thing at the bottom, nothing new covers Today.'],
+        ['How long', '4–5 s; 6–8 s with actions; a thin timer line shows it. Day done stays until tapped (8 s max if untouched). Tap → goal detail. Swipe down → dismiss. Pauses while pressed.'],
+        ['One at a time', 'Queue of 3; same goal merges (“done” + “weekly” → weekly). Several completions together become one summary toast. Day done waits for the goal toast to leave, then replaces it.'],
+        ['Feel', 'Done / weekly / day done: .success haptic. Ticks and relocks: .light. Day done: confetti from the card + a warm wash on Today. Reduce motion: fade only, no ring sweep or confetti.'],
+        ['Words', 'Lead with what happened, then the week in neutral numbers. Never guilt, streaks or “only X left”. Ticking-over goals get the quiet version (no weekly progress). Extras say they never count against you.'],
+        ['Accessibility', 'Posted as an accessibility announcement (“Guitar practice done for today, 40 of 60 minutes this week”). Actions are real buttons; the timer pauses while VoiceOver focus is inside.'],
+      ];
+      return (
+        <div style={{ width: 760, padding: 34, background: '#fff', borderRadius: 28, fontFamily: 'Inter Tight, sans-serif', color: INK, boxSizing: 'border-box' }}>
+          <div style={{ fontSize: 11, fontWeight: 800, letterSpacing: 1.4, color: INK_SOFT }}>COMPLETION TOASTS</div>
+          <div style={{ fontSize: 30, fontWeight: 800, letterSpacing: -0.8, margin: '6px 0 16px' }}>Quiet when a goal is done. Warm when the day is.</div>
+          {rows.map(([a, c]) => (
+            <div key={a} style={{ display: 'grid', gridTemplateColumns: '120px 1fr', gap: 14, padding: '10px 0', borderTop: '1px solid rgba(28,28,30,0.08)', fontSize: 13.5, lineHeight: 1.45 }}>
+              <b>{a}</b><span style={{ color: INK_SOFT }}>{c}</span>
+            </div>
+          ))}
+        </div>
+      );
+    }
+
+    const P = ({ children }) => <PhoneBezel width={PHONE_W} height={PHONE_H}>{children}</PhoneBezel>;
+
+    function App() {
+      return (
+        <DesignCanvas minScale={0.15} maxScale={2}>
+          <DCSection id="toasts" title="Completion toasts — the planner bar grows into them" subtitle="For when sessions are complete for the day — per goal, and for the whole day. Like the Dynamic Island, the toast is the planner bar expanding.">
+            <DCArtboard id="rules" label="Rules" width={760} height={900}><Rules/></DCArtboard>
+            <DCArtboard id="demo" label="Interactive — tap a chip: the planner bar grows into the toast" width={ART_W} height={ART_H}><P><T.IslandDemo start="done"/></P></DCArtboard>
+          </DCSection>
+          <DCSection id="story" title="On Today" subtitle="Over the real Today v3. Each one loops: bar → toast → bar.">
+            <DCArtboard id="s-done" label="Guitar done for today — ring fills, ticks, quick mood" width={ART_W} height={ART_H}><P><T.IslandDemo start="done" controls={false} loop/></P></DCArtboard>
+            <DCArtboard id="s-target" label="Target reached while the timer runs" width={ART_W} height={ART_H}><P><T.IslandDemo start="target" controls={false} loop/></P></DCArtboard>
+            <DCArtboard id="s-count" label="Water — 3 of 8, next around 14:10" width={ART_W} height={ART_H}><P><T.IslandDemo start="count" controls={false} loop/></P></DCArtboard>
+            <DCArtboard id="s-day" label="That’s today done" width={ART_W} height={ART_H}><P><T.IslandDemo start="day" controls={false} loop/></P></DCArtboard>
+            <DCArtboard id="s-late" label="That’s today done — late, wind-down next" width={ART_W} height={ART_H}><P><T.IslandDemo start="dayLate" controls={false} loop/></P></DCArtboard>
+          </DCSection>
+          <DCSection id="gallery" title="All variants" subtitle="The content the island shows, static, with when each one appears. (Shown as standalone cards for reference — in the app they live inside the expanded planner bar.)">
+            <DCArtboard id="all" label="Gallery" width={760} height={1240}><T.Styles/><T.Gallery/></DCArtboard>
+          </DCSection>
+        </DesignCanvas>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(<App/>);
+  </script>
+</body>
+</html>

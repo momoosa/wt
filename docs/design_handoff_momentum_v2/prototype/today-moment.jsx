@@ -336,7 +336,8 @@ const TodayMoment = (() => {
 
   // embedded: used inside the main prototype shell, which owns the tab bar,
   // sessions and goal detail; Today only draws its own screen + planner bar.
-  function TodayMomentApp({ embedded = false, onStart: onStartProp, onOpenGoal } = {}) {
+  // hidePlannerBar: a host (e.g. the completion-toast island) draws the bar itself.
+  function TodayMomentApp({ embedded = false, onStart: onStartProp, onOpenGoal, hidePlannerBar = false } = {}) {
     const [mi, setMi] = React.useState(2);
     const [toast, setToast] = React.useState(null);
     const [tab, setTab] = React.useState('today');
@@ -381,7 +382,7 @@ const TodayMoment = (() => {
         {toast && (
           <div role="status" style={{ position: 'absolute', left: 20, right: 20, bottom: 156, zIndex: 30, background: INK, color: '#fff', borderRadius: 14, padding: '12px 14px', fontSize: 13.5, fontWeight: 800, animation: 'tmIn .25s ease both' }}>{toast}</div>
         )}
-        {tab === 'today' && <PlannerBar m={m} onOpen={() => setPlanner(true)}/>}
+        {tab === 'today' && !hidePlannerBar && <PlannerBar m={m} onOpen={() => setPlanner(true)}/>}
         {!embedded && tab === 'goals' && <GoalsTab onStart={start}/>}
         {!embedded && tab === 'stats' && <Placeholder name="Stats"/>}
         {!embedded && tab === 'me' && <Placeholder name="Me"/>}

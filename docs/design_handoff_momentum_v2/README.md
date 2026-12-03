@@ -29,6 +29,9 @@
 - **§17 Goal editor** — sentence builder with a rhythm token, an "If you miss
   one" line, moments + limits, and an intervals editor (mixed timer / counter
   steps, repeat groups). Supersedes `Goal Editors.html`.
+- **§20 Completion toasts** — the planner bar grows into the toast, Dynamic
+  Island style: a compact "done for today" state, and a warm "That's today
+  done" when every focus goal is satisfied.
 - **§19 Moment builder** — the whimsical, full-screen moment editor: a living
   scene, tap-to-add stickers, a sentence of tokens, auto name and a
   "how often" gut check. Replaces the plain form in §13.
@@ -644,6 +647,7 @@ Main design (in the design project): `Momentum.html` (section "main"),
 Goal editor: `Goal Editor v2.html` + `goal-editor-v3.jsx` (§17).
 Many goals: `Focus & Capacity.html` + `focus-capacity.jsx` (§18).
 Moments: `Moment Builder.html` + `moment-builder.jsx` (§19).
+Toasts: `Toasts.html` + `completion-toasts.jsx` (§20). (`toasts.jsx` is the older, superseded ToastStudy.)
 Feature pages: `Meditation Moments.html`, `Paired Apps.html`, `Wind Down.html`,
 `Scenarios.html`, `Glow Design System.html`, `App Icon.html`,
 `Widgets & Live Activities.html` (pre-v2, reference only).
@@ -1177,3 +1181,76 @@ case afterGoalProgress(goalID: UUID, amount: Int, unit: ProgressUnit /* .minutes
 - `MomentContext` gains `runningGoalID: UUID?` and `progress: [UUID: (minutesToday, sessionsToday, minutesWeek, sessionsWeek)]`.
 - Add tests: "after 20 min of run today" is false at 15 min and true at 20; "while doing kitchen" is true only while that session runs.
 - **During-goal moments** surface as a small "Pair with" suggestion inside Now playing for the running goal ("Spanish podcast fits while you tidy"), not as a nudge.
+
+---
+
+## 20. Completion toasts — the planner bar grows into them
+
+**Prototype:** `Toasts.html` (+ `completion-toasts.jsx`). Artboards:
+- the rules card
+- an **interactive** demo over Today v3: tap a chip to fire any toast
+- five looping storyboards: done · target reached · water tick · day done · day done (late)
+- a gallery of every variant, with when it appears
+
+**Principle:** quiet when a goal is done, warm when the day is. Like the Dynamic
+Island, the toast **is the planner bar** expanding. There's no second floating
+element, and nothing new covers Today.
+
+### 20.1 The island
+
+- **Collapsed** = the planner bar (§5): 50pt, glass, 25pt radius, at 92pt above the bottom. Chips + filter button.
+- **Expand** on an event:
+  - Height springs to fit the content (measured), over 0.55s with a slight overshoot (`cubic-bezier(.3,1.35,.5,1)`).
+  - The insets go 14 → 10pt, so it grows a little wider. The radius goes 25 → 26, or 30 for Day done.
+  - The planner chips drop 10pt and fade out (0.2s). The toast content fades in from 6pt above, after a 0.12s delay.
+  - A theme-tint wash fades in from the left (`tint → clear` at 55%).
+  - **Day done** cross-fades the whole island to the sunset gradient and adds a faint warm wash over Today.
+- **Collapse:** the reverse. It returns to exactly the planner bar.
+- **Gestures:** tap the island → goal detail (for Day done, the buttons act). Swipe down → collapse early. Press and hold → pause the timer.
+- **Timer line:** 2pt, at the bottom inside the island, theme ink at 35%. It runs for the toast's duration. Day done has no timer line.
+- **SwiftUI:** the planner bar's container holds `@State var island: IslandState?`. Animate the frame height with `.animation(.spring(response: 0.5, dampingFraction: 0.72))`. Cross-fade the two content layers with `.transition(.opacity.combined(with: .offset(y:)))`. Measure the toast with `.onGeometryChange`, or `fixedSize` in a `ZStack(alignment: .bottom)`. Use `.glassEffect` for the material.
+- **No planner bar on the current screen** (Goals / Stats / Me tabs): use the same island as a free-floating capsule in the tab bar's bottom-accessory slot.
+
+### 20.2 Content (one layout, many jobs)
+
+[ring disc 40pt] [goal name 11pt soft · line 15.5pt 800 · sub 12pt soft · optional dots] [optional actions]
+
+The ring disc is the theme gradient. Its ring sweeps to full (0.7s), then a ✓
+pops in (overshoot). Variants without a ring just pop the ✓.
+
+| Kind | Line / sub | Extras | Duration |
+|---|---|---|---|
+| **Done for today** | "Done for today" / "20 min · 40 of 60 this week" | Quick mood: 😮‍💨 🙂 🔥 → "Thanks — noted" (feeds `MoodStore`). Use SF Symbols in the app. | 6s |
+| **Target reached (timer still running)** | "Today's 30 min — reached" / "Keep going or stop here" | **Keep going** · **Stop** (ink) | 8s |
+| **Weekly target hit** | "60 of 60 this week ✓" / "Anything more is a bonus" | Sparkle burst after the tick. Replaces "done for today". | 5s |
+| **Stretch extra** | "An extra — 4 of 3–5" / "Extras never count against you" | — | 4.5s |
+| **Counter tick** | "3 of 8 today" / "Next around 14:10" | n dots, the newest popping · **Undo** | 4s |
+| **Important goal** | "Taken at 21:04" / "Follow-up alert cancelled" | **Undo** | 5s |
+| **Quick log** | "Logged 10 min" / "Done for today" | **Undo** | 5s |
+| **Apple Health sync** | "Apple Health added 32 min" / "Done for today · 62 of 90 this week" | ♥ in the disc | 5s |
+| **Paired apps lock** | "Locked again" / "Back with your next Chores session" | 🔒 in the disc | 3.5s |
+| **Several at once** | "3 goals updated" / "From Apple Health and your widget" | Stacked discs | 5s |
+
+**Day done** ("That's today done."):
+- Eyebrow "THURSDAY · 18:20".
+- Body "All 3 focus goals · 55 min. Everything else is ticking over — no pressure."
+- Done-goal chips that rise in one by one.
+- **Peek at tomorrow** (white) + **Nice** (translucent).
+- Confetti from the island.
+- **Late variant** (within the wind-down window, §6.15): "Wind-down starts at 22:00 — reading fits if you fancy it." The first button becomes **Start reading** (the top screen-free goal).
+
+### 20.3 Rules
+
+- **When it shows:** a completion happens while the app is in the foreground but **not** in Now playing (Now playing → Session complete handles that).
+  - Triggers: the timer reaches its target on Today or the mini player, a ✓ tick, a quick log, Apple Health sync.
+  - Completions that happened while away (widget, Live Activity buttons) arrive as **one summary** on the next open, after the recap banner (§6.2).
+- **Day done:**
+  - Fires when every **focus** goal (§18) that has something due today is satisfied, plus critical goals. Ticking-over and resting goals don't count.
+  - **Once per day.** It waits for any goal toast to collapse, then expands from the bar.
+  - Stays until it's tapped, with an 8s max if untouched.
+- **Queue:** one at a time, max 3 queued. Same-goal events merge ("done" + "weekly" → weekly). ≥ 2 simultaneous completions → summary.
+- **Haptics:** `.success` for done / weekly / day done. `.light` for ticks, relocks and Undo.
+- **Reduce motion:** opacity-only expand and collapse. No ring sweep, sparkles or confetti.
+- **Accessibility:** post `AccessibilityNotification.Announcement` with the full sentence ("Guitar practice done for today, 40 of 60 minutes this week"). Pause the timer while VoiceOver focus is inside. All actions are real buttons.
+- **Copy:** lead with what happened, then neutral weekly numbers. Never guilt, streaks or "only X left". Ticking-over goals get the quiet version (sub = minutes only, no weekly progress).
+- **Never a notification:** toasts are in-app only. The system notification policy (§7) is unchanged.
