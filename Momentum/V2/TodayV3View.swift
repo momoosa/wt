@@ -181,6 +181,11 @@ struct TodayV3View: View {
             .background(Glow.paper.ignoresSafeArea())
             .navigationTitle(snap.activeMomentName ?? Self.dayPart(now))
             .navigationSubtitle([placeText, weatherText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            // A toast when a goal finishes for the day — whether by timer, a log, ticks or Health.
+            .onChange(of: DoneWatch(done: Set(snap.done.map(\.id)), all: Set(sessions.map(\.id)))) { old, new in
+                DoneToast.post(old: old, new: new, sessions: sessions,
+                               everythingDone: snap.ranked.isEmpty && snap.waiting.isEmpty)
+            }
             } // ScrollViewReader
         }
         .scrollIndicators(.hidden)
@@ -294,6 +299,37 @@ private struct TodaySectionPills: View {
     }
 }
 
+// MARK: - Done toast
+
+private struct DoneWatch: Equatable {
+    var done: Set<UUID>
+    var all: Set<UUID>
+}
+
+@MainActor
+private enum DoneToast {
+    /// Sessions already announced, so a re-render or a tab switch never repeats one.
+    /// Session IDs are per day, so this never stops tomorrow's toast.
+    static var announced: Set<UUID> = []
+
+    /// Only goals that were on Today and not done a moment ago — not ones that
+    /// arrive already done (a sync, a new day, a goal coming back from resting).
+    static func post(old: DoneWatch, new: DoneWatch, sessions: [GoalSession], everythingDone: Bool) {
+        let finished = new.done.subtracting(old.done).intersection(old.all).subtracting(announced)
+        guard !finished.isEmpty else { return }
+        announced.formUnion(finished)
+        let titles = sessions.filter { finished.contains($0.id) }.map(\.title)
+        guard !titles.isEmpty else { return }
+        let message: String
+        if everythingDone {
+            message = "\(titles.formatted(.list(type: .and))) done · that's everything today"
+        } else {
+            message = "\(titles.formatted(.list(type: .and))) \(titles.count == 1 ? "is" : "are") done for today"
+        }
+        NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: message)
+    }
+}
+
 // MARK: - Snapshot
 
 /// Everything Today shows, worked out once per render. Each goal's history is
@@ -366,8 +402,16 @@ private struct TodaySnapshot {
         openIDs = ordered.map(\.id)
 
         // Nudges stay quiet on days a goal isn't promoted (README §7).
+        // Live Activities started from a widget read each session's daily amount.
+        var activityTargets: [String: Double] = [:]
         for session in sessions {
-            if let goal = session.goal { MomentPromotion.days[goal.id] = goal.promotedWeekdays }
+            guard let goal = session.goal else { continue }
+            MomentPromotion.days[goal.id] = goal.promotedWeekdays
+            if let target = goal.liveActivityTarget(now: now) { activityTargets[session.id.uuidString] = target }
+        }
+        if let shared = UserDefaults(suiteName: "group.com.moosa.momentum.ios"),
+           shared.dictionary(forKey: "LiveActivityTargetsV1") as? [String: Double] != activityTargets {
+            shared.set(activityTargets, forKey: "LiveActivityTargetsV1")
         }
 
         // When each goal comes back. Only goals that fit now take a top spot.

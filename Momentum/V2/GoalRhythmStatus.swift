@@ -139,6 +139,21 @@ extension Goal {
         }
     }
 
+    /// Seconds a Live Activity measures today's time against — the same daily
+    /// amount Today's ring uses, not the legacy per-day average (which spreads a
+    /// weekly rhythm across every day). Weekly-minutes goals use one session.
+    func liveActivityTarget(now: Date = .now) -> TimeInterval? {
+        guard targetUnit.isTimeBased else { return nil }
+        let settings = v2Settings
+        if let target = todayProgress(settings: settings, now: now)?.target, target > 0 {
+            return Double(target) * 60
+        }
+        if let settings, settings.session != .tick {
+            return Double(max(settings.perSessionMinutes ?? settings.sessionMinutes, 1)) * 60
+        }
+        return nil
+    }
+
     /// Enabled moments that offer this goal (directly or through its theme).
     var offeringMoments: [Moment] {
         let theme = glowTheme.momentTheme

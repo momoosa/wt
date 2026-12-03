@@ -246,7 +246,9 @@ struct ContentView: View {
         }
         // Toast overlay for when there's no bottom bar
         .overlay(alignment: .bottom) {
-            if !isMiniPlayerVisible && !showBottomPlanButton, let toastConfig = navigation.toastConfig {
+            // The accessory bar shows the toast itself when it's on screen; v2 has no plan
+            // button there, so only the accessory (mini player) hides this one.
+            if !showsBottomAccessory, let toastConfig = navigation.toastConfig {
                 BottomAccessoryToastView(
                     config: toastConfig,
                     onDismiss: {
@@ -256,7 +258,8 @@ struct ContentView: View {
                     }
                 )
                 .padding(.horizontal, 16)
-                .padding(.bottom, 60)
+                // v2 Today has a planner bar above the tab bar — clear it.
+                .padding(.bottom, useV2Design && navigation.selectedTab == .home ? 124 : 60)
                 .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -463,10 +466,6 @@ struct ContentView: View {
             return nil
         }
         return (session, activeSession)
-    }
-    
-    private var showBottomPlanButton: Bool {
-        navigation.selectedTab == .home && !cachedFilteredSessions.isEmpty
     }
     
     // MARK: - Focus Banner

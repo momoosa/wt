@@ -28,6 +28,12 @@ struct GlowPlayButton: View {
     /// From the edge to the middle of the ring: clear of the white rim.
     private var ringInset: CGFloat { (size > 40 ? 3 : 2) + size * 0.1 }
 
+    /// The ring shows only on a `.gradient` button with some progress.
+    private var ringProgress: Double? {
+        guard style == .gradient, let progress, progress > 0 else { return nil }
+        return progress
+    }
+
     private var symbol: String { isTick ? "checkmark" : (isRunning ? "pause.fill" : "play.fill") }
 
     var body: some View {
@@ -41,24 +47,22 @@ struct GlowPlayButton: View {
                         .fill(theme.gradient)
                         .overlay(Circle().strokeBorder(Glow.card, lineWidth: size > 40 ? 3 : 2))
                         .shadow(color: Glow.cardShadow, radius: 3, y: 1)
-                    if let progress {
-                        // The progress ring sits inside the fill, around the symbol.
+                    if let progress = ringProgress {
+                        // The progress ring sits inside the fill, around the symbol —
+                        // only once there's some progress, so a fresh goal is a plain button.
                         Circle()
                             .stroke(theme.ink.opacity(0.14), lineWidth: ringWidth)
                             .padding(ringInset)
-                        // No arc at 0% — a round cap on an empty trim draws a stray dot.
-                        if progress > 0 {
-                            Circle()
-                                .trim(from: 0, to: min(progress, 1))
-                                .stroke(theme.ink, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
-                                .rotationEffect(.degrees(-90))
-                                .padding(ringInset)
-                                .animation(.smooth, value: progress)
-                        }
+                        Circle()
+                            .trim(from: 0, to: min(progress, 1))
+                            .stroke(theme.ink, style: StrokeStyle(lineWidth: ringWidth, lineCap: .round))
+                            .rotationEffect(.degrees(-90))
+                            .padding(ringInset)
+                            .animation(.smooth, value: progress)
                     }
                 }
                 Image(systemName: symbol)
-                    .font(.system(size: size * (progress == nil ? 0.36 : 0.3), weight: .black))
+                    .font(.system(size: size * (ringProgress == nil ? 0.36 : 0.3), weight: .black))
                     .foregroundStyle(style == .solid ? Color.white : theme.ink)
                     .offset(x: isRunning || isTick ? 0 : size * 0.04)
                     .contentTransition(.symbolEffect(.replace))

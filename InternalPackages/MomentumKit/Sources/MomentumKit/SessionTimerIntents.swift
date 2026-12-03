@@ -546,7 +546,9 @@ extension ToggleTimerIntent {
             sessionID: sessionID,
             dayID: dayID,
             goalTitle: session.title,
-            dailyTarget: session.unifiedTargetValue,
+            // The app publishes each goal's daily amount (v2 rhythms); fall back to the cached target.
+            dailyTarget: (UserDefaults(suiteName: appGroupIdentifier)?
+                .dictionary(forKey: "LiveActivityTargetsV1")?[sessionID] as? Double) ?? session.unifiedTargetValue,
             themeLight: "#\((theme.lightColors.first ?? .gray).toHex() ?? "007AFF")",
             themeDark: "#\((theme.darkColors.last ?? .gray).toHex() ?? "0051D5")",
             themeNeon: "#\((theme.darkColors.first ?? .gray).toHex() ?? "00D4FF")"

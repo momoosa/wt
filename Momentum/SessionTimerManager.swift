@@ -962,7 +962,7 @@ public final class SessionTimerManager {
             sessionID: session.id.uuidString,
             dayID: session.day?.id ?? "",
             goalTitle: session.title,
-            dailyTarget: session.unifiedTargetValue,
+            dailyTarget: session.goal?.liveActivityTarget() ?? session.unifiedTargetValue,
             themeLight: (theme.lightColors.first ?? .gray).toHex(),
             themeDark: (theme.darkColors.last ?? .gray).toHex(),
             themeNeon: (theme.darkColors.first ?? .gray).toHex()
