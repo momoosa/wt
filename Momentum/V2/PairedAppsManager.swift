@@ -66,7 +66,11 @@ final class PairedAppsManager {
         relockTask?.cancel()
 
         guard let theme, hasPairing(for: theme) else {
+            let wasUnlocked = unlockedTheme
             lockAll()
+            if let wasUnlocked {
+                CompletionIsland.shared.appsRelocked(theme: wasUnlocked, summary: summary(for: wasUnlocked))
+            }
             return
         }
 

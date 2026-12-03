@@ -942,6 +942,9 @@ public final class SessionTimerManager {
                 )
             }
         }
+        // v2: the planner-bar island offers Keep going / Stop (README §20).
+        let sessionID = session.id
+        Task { @MainActor in NotificationCenter.default.post(name: .momentumTargetReached, object: sessionID) }
         print("🎯 Target reached for session: \(session.title)")
     }
     

@@ -57,6 +57,25 @@ extension ContentView {
         .navigationDestination(item: $v2.classicDetail) { session in
             classicDetail(session)
         }
+        // Completion island (README §20)
+        .onAppear {
+            CompletionIsland.shared.onAction = { action, toast in
+                guard action == .stop, let id = toast.sessionID,
+                      timerManager?.activeSession?.id == id,
+                      let session = cachedFilteredSessions.first(where: { $0.id == id }) else { return }
+                handleTimerToggle(for: session)
+            }
+            CompletionIsland.shared.setSuppressed(navigation.showNowPlaying)
+        }
+        .onChange(of: navigation.showNowPlaying) { _, open in
+            CompletionIsland.shared.setSuppressed(open)
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .momentumTargetReached)) { note in
+            // Now playing has its own target moment; the island is for when it's closed.
+            guard !navigation.showNowPlaying, let id = note.object as? UUID,
+                  let session = cachedFilteredSessions.first(where: { $0.id == id }) else { return }
+            CompletionIsland.shared.targetReached(session)
+        }
     }
 
     var goalsTabV2Content: some View {
@@ -151,9 +170,13 @@ extension ContentView {
         if let goal = session.goal, goal.isTickGoal {
             NudgeLedger.shared.resolve(goalID: goal.id, outcome: .started)
             V2Tick.log(session, context: modelContext)
-            UINotificationFeedbackGenerator().notificationOccurred(.success)
-            NotificationCenter.default.post(name: NSNotification.Name("ShowToast"),
-                                            object: "\(goal.title) · \(goal.cardStatus().line)")
+            if case .countPerDay? = goal.cardStatus().kind, let toast = CompletionIsland.toast(for: session, now: .now) {
+                CompletionIsland.shared.show(toast)   // dots fill in the island (haptic included)
+            } else {
+                UINotificationFeedbackGenerator().notificationOccurred(.success)
+                NotificationCenter.default.post(name: NSNotification.Name("ShowToast"),
+                                                object: "\(goal.title) · \(goal.cardStatus().line)")
+            }
             return
         }
         let wasRunning = timerManager?.activeSession?.id == session.id

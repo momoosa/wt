@@ -42,6 +42,14 @@ Moments, moods, the nudge ledger and v2 settings live as **JSON / UserDefaults i
 
 A one-time **migration** (`MomentStore.migrateIfNeeded`) turns each smart `GoalTag`, plus per-goal weather and location triggers, into Moments. The old fields stay, so v1 keeps working. With nothing to migrate, it seeds 4 starter moments.
 
+### Completion island (README §20)
+`V2/CompletionIsland.swift`. `PlannerIsland` replaces `PlannerBar` in Today's bottom inset; with no toast it *is* the planner bar. `CompletionIsland.shared` queues up to 3 toasts, merges toasts for the same goal, holds them while Now playing is open, shows "That's today done" once a day (UserDefaults key `v2.dayDoneShownOn`), and handles haptics and the VoiceOver announcement. Sources:
+- `TodayV3View.DoneToast` → `goalsFinished` (done / weekly / extra / critical / count / summary, plus day done; the late variant appears inside wind-down + 45 min). Ticking-over goals get the quiet line.
+- `SessionTimerManager.onTargetReached` posts `.momentumTargetReached`; ContentView shows Keep going / Stop when Now playing is closed. Stop ends the session through `handleTimerToggle`.
+- `PairedAppsManager.sessionDidChange` → "Locked again" when a session ends with apps unlocked.
+- Tick goals with a count per day → count dots instead of the old text toast.
+Swipe down dismisses; a long press holds the countdown; Reduce Motion means fades only and no confetti.
+
 ### Touched existing files
 - `ContentView.swift`: v2 state, tab set under the flag, Now playing / session complete swap, recap and onboarding covers, hooks. `permissionsViewModel` is no longer `private`.
 - `ContentView/NavigationState.swift`: `AppTab.me`.
@@ -57,7 +65,7 @@ A one-time **migration** (`MomentStore.migrateIfNeeded`) turns each smart `GoalT
 - **Goal editor v2.** Now designed: README §17 and `prototype/Goal Editor v2.html`. Build `GoalEditorV2View` (rhythm token → `TargetKind`, "If you miss one" line, moments + limits, intervals with mixed timer/counter steps and repeat groups). It needs `Interval.repsTarget` and `IntervalList.layoutData` (§17.6) and a stored `TargetKind`.
 - **Focus & capacity.** Designed in README §18 and `prototype/Focus & Capacity.html`. It adds Focus / Ticking over / Resting states, the capacity meter (focus load vs free time last week), triage when load ≫ free, the review focus step with "Rest it?", max 2 Catch up on Today, and the editor's "This week" section. Put `FocusPlanner` in MomentumKit with tests, and store the state in App Group JSON.
 - **Moment builder.** Designed in README §19 and `prototype/Moment Builder.html`. It replaces the Form in `MomentEditorView.swift` (keep the Form as an "Edit as list" fallback) with a living scene, stickers, a sentence of tokens, an auto name and the "how often" check. It needs the new `MomentCondition` cases `duringGoal` and `afterGoalProgress`.
-- **Completion toasts.** Designed in README §20 and `prototype/Toasts.html`. The planner bar expands, Dynamic Island style, into "done for today", weekly-hit, counter, important, quick-log, Health-sync, relock and summary toasts, plus a once-a-day "That's today done". It replaces the current `ToastView` / `BottomAccessoryToastView` usage in v2.
+- **Completion toasts — follow-ups.** The island is built (see below). Not wired yet: quick-log (Undo), Health-sync (♥) and the "Today plan done" summary from the planner sheet; tap-to-open goal detail; and moving the remaining v2 `ShowToast` callers (goal packs, editor save) onto the island.
 - **Widgets / Live Activities v2, full dark mode, mini player.** These aren't designed yet (README §13).
 - **Paywall v2.** Not wired: the existing `SubscriptionManager` / RevenueCat flow is unchanged.
 

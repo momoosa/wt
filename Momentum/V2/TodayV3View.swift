@@ -190,7 +190,8 @@ struct TodayV3View: View {
         }
         .scrollIndicators(.hidden)
         .safeAreaInset(edge: .bottom) {
-            PlannerBar(weatherText: weatherText, weatherSymbol: weatherSymbol, action: onPlanner)
+            // The planner bar doubles as the completion island (README §20).
+            PlannerIsland(weatherText: weatherText, weatherSymbol: weatherSymbol, onPlanner: onPlanner)
                 // The planner sheet zooms out of the bar (ContentView's sheet uses this ID).
                 .glowZoomSource(id: "plannerButton", in: zoomNamespace, radius: 30)
                 .padding(.horizontal, 16)
@@ -318,15 +319,10 @@ private enum DoneToast {
         let finished = new.done.subtracting(old.done).intersection(old.all).subtracting(announced)
         guard !finished.isEmpty else { return }
         announced.formUnion(finished)
-        let titles = sessions.filter { finished.contains($0.id) }.map(\.title)
-        guard !titles.isEmpty else { return }
-        let message: String
-        if everythingDone {
-            message = "\(titles.formatted(.list(type: .and))) done · that's everything today"
-        } else {
-            message = "\(titles.formatted(.list(type: .and))) \(titles.count == 1 ? "is" : "are") done for today"
-        }
-        NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: message)
+        let done = sessions.filter { finished.contains($0.id) }
+        guard !done.isEmpty else { return }
+        // The planner bar grows into the toast (README §20).
+        CompletionIsland.shared.goalsFinished(done, everythingDone: everythingDone, allSessions: sessions)
     }
 }
 
