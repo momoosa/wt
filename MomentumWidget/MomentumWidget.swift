@@ -489,26 +489,58 @@ struct WidgetAllDone: View {
     }
 }
 
-// MARK: Small — the hero
+// MARK: Small — the top three
+
+/// One of Today's top three, as a slim gradient card.
+struct WidgetPill: View {
+    let item: WidgetItem
+
+    var body: some View {
+        HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 1) {
+                Text(item.title)
+                    .font(Glow.heading(12))
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.85)
+                WidgetLine(item: item, font: Glow.body(9.5, weight: .bold), dropToday: true)
+                    .opacity(0.75)
+                    .minimumScaleFactor(0.85)
+            }
+            Spacer(minLength: 2)
+            WidgetPlayButton(item: item, style: .solid, size: 26)
+        }
+        .foregroundStyle(item.theme.ink)
+        .padding(.leading, 10)
+        .padding(.trailing, 6)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(item.theme.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
 
 struct SmallWidgetView: View {
     let entry: Provider.Entry
 
     var body: some View {
-        if let first = entry.recommendations.first {
-            Link(destination: first.url) {
-                WidgetHero(item: first, titleSize: 15, playSize: 36)
-                    .padding(13)
+        let top = Array(entry.recommendations.prefix(3))
+        Group {
+            if top.isEmpty {
+                WidgetAllDone(doneCount: entry.doneCount)
+            } else {
+                VStack(spacing: 5) {
+                    ForEach(top) { item in
+                        Link(destination: item.url) { WidgetPill(item: item) }
+                    }
+                    // Keep pills the same height when fewer than three are left.
+                    ForEach(top.count..<3, id: \.self) { _ in Color.clear }
+                }
+                .padding(8)
             }
-            .containerBackground(for: .widget) { first.theme.gradient }
-        } else {
-            WidgetAllDone(doneCount: entry.doneCount)
-                .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
         }
+        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
     }
 }
 
-// MARK: Medium — hero + two rows
+// MARK: Medium — the top three: hero + two rows
 
 struct MediumWidgetView: View {
     let entry: Provider.Entry
@@ -543,14 +575,49 @@ struct MediumWidgetView: View {
     }
 }
 
-// MARK: Large — header, hero, rows
+// MARK: Large — the top three, then Later
+
+/// Second and third of the top three: a half-width gradient card.
+struct WidgetMiniCard: View {
+    let item: WidgetItem
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Image(systemName: item.symbol)
+                    .font(.system(size: 11, weight: .bold))
+                    .frame(width: 24, height: 24)
+                    .background(Color.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 7.5, style: .continuous))
+                Spacer(minLength: 0)
+                if item.isBehind { WidgetCatchUp() }
+            }
+            Text(item.title)
+                .font(Glow.heading(13.5))
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
+            Spacer(minLength: 0)
+            HStack(alignment: .bottom, spacing: 4) {
+                WidgetLine(item: item, font: Glow.body(10.5, weight: .heavy), dropToday: true)
+                    .minimumScaleFactor(0.85)
+                Spacer(minLength: 0)
+                WidgetPlayButton(item: item, style: .solid, size: 30)
+            }
+        }
+        .foregroundStyle(item.theme.ink)
+        .padding(11)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .background(item.theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+    }
+}
 
 struct LargeWidgetView: View {
     let entry: Provider.Entry
 
     var body: some View {
         let items = entry.recommendations
-        VStack(alignment: .leading, spacing: 8) {
+        let pair = Array(items.dropFirst().prefix(2))
+        let later = Array(items.dropFirst(3).prefix(2))
+        VStack(alignment: .leading, spacing: 7) {
             HStack(alignment: .firstTextBaseline) {
                 Text("TODAY")
                     .font(Glow.label(10.5))
@@ -565,16 +632,31 @@ struct LargeWidgetView: View {
 
             if let first = items.first {
                 Link(destination: first.url) {
-                    WidgetHero(item: first, titleSize: 18, playSize: 40)
-                        .padding(14)
-                        .frame(maxWidth: .infinity, alignment: .topLeading)
-                        .frame(height: 128)
+                    WidgetHero(item: first, titleSize: 17, playSize: 38)
+                        .padding(13)
+                        .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
                         .background(first.theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 }
-                ForEach(items.dropFirst().prefix(4)) { item in
-                    Link(destination: item.url) { WidgetRow(item: item).frame(maxHeight: 50) }
+                if !pair.isEmpty {
+                    HStack(spacing: 7) {
+                        ForEach(pair) { item in
+                            Link(destination: item.url) { WidgetMiniCard(item: item) }
+                        }
+                        if pair.count == 1 { Color.clear.frame(maxWidth: .infinity) }
+                    }
+                    .frame(minHeight: 96, maxHeight: .infinity)
                 }
-                Spacer(minLength: 0)
+                if !later.isEmpty {
+                    Text("LATER")
+                        .font(Glow.label(9.5))
+                        .tracking(1.4)
+                        .foregroundStyle(Glow.inkSoft)
+                        .padding(.horizontal, 4)
+                        .padding(.top, 2)
+                    ForEach(later) { item in
+                        Link(destination: item.url) { WidgetRow(item: item, compact: true).frame(height: 42) }
+                    }
+                }
             } else {
                 WidgetAllDone(doneCount: entry.doneCount)
             }
