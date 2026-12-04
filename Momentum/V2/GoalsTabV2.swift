@@ -31,6 +31,9 @@ struct GoalsTabV2: View {
     @State private var stateSheetGoal: Goal?
     @State private var archivedOpen = false
     @State private var goalToDelete: Goal?
+    /// How the goal list is grouped; remembered between launches.
+    @AppStorage("GoalsTabSortV1") private var sortRaw = GoalSort.focus.rawValue
+    private var sort: GoalSort { GoalSort(rawValue: sortRaw) ?? .focus }
     @Environment(\.modelContext) private var modelContext
 
     private var active: [Goal] {
@@ -47,6 +50,7 @@ struct GoalsTabV2: View {
                 HStack {
                     Text(segment.rawValue).font(Glow.heading(32))
                     Spacer()
+                    if segment == .goals && !active.isEmpty { sortMenu }
                     Button(action: segment == .goals ? onNewGoal : { editing = Moment(name: "", conditions: []) }) {
                         Image(systemName: "plus")
                             .font(.system(size: 17, weight: .black))
@@ -115,11 +119,26 @@ struct GoalsTabV2: View {
             .padding(14)
             .glowCard(radius: 18)
 
-            ForEach([GoalFocus.alwaysOn, .focus, .tickingOver, .resting], id: \.self) { state in
-                let list = active.filter { states[$0.id] == state }
-                if !list.isEmpty {
-                    section(state, list: list, statuses: statuses)
+            switch sort {
+            case .focus:
+                ForEach([GoalFocus.alwaysOn, .focus, .tickingOver, .resting], id: \.self) { state in
+                    let list = active.filter { states[$0.id] == state }
+                    if !list.isEmpty {
+                        section(state, list: list, statuses: statuses)
+                    }
                 }
+            case .theme:
+                // Within a theme: always on, focus, ticking over, resting — then A–Z.
+                let byTheme = Dictionary(grouping: active, by: \.glowTheme)
+                ForEach(GlowTheme.allCases) { theme in
+                    if let list = byTheme[theme] {
+                        let ordered = list.sorted { (Self.focusOrder(states[$0.id]), $0.title.lowercased())
+                                                    < (Self.focusOrder(states[$1.id]), $1.title.lowercased()) }
+                        themeSection(theme, list: ordered, states: states, statuses: statuses)
+                    }
+                }
+            case .alphabetical:
+                plainSection(active, states: states, statuses: statuses)
             }
 
             if !archived.isEmpty { archivedSection }
@@ -193,6 +212,82 @@ struct GoalsTabV2: View {
         .padding(.horizontal, 16)
         .padding(.top, 12)
         .padding(.bottom, archivedOpen ? 6 : 12)
+        .glowCard(radius: 18)
+    }
+
+    // MARK: Sort
+
+    private var sortMenu: some View {
+        Menu {
+            Picker("Group by", selection: $sortRaw) {
+                ForEach(GoalSort.allCases) { option in
+                    Label(option.label, systemImage: option.symbol).tag(option.rawValue)
+                }
+            }
+        } label: {
+            Image(systemName: "arrow.up.arrow.down")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(Glow.ink)
+                .frame(width: 42, height: 42)
+                .background(Glow.card, in: Circle())
+                .shadow(color: Glow.cardShadow, radius: 3, y: 1)
+        }
+        .accessibilityLabel("Group goals by \(sort.label.lowercased())")
+    }
+
+    private static func focusOrder(_ state: GoalFocus?) -> Int {
+        switch state ?? .focus {
+        case .alwaysOn: 0
+        case .focus: 1
+        case .tickingOver: 2
+        case .resting: 3
+        }
+    }
+
+    /// One theme's goals; each row keeps its focus pill.
+    private func themeSection(_ theme: GlowTheme, list: [Goal], states: [UUID: GoalFocus],
+                              statuses: [UUID: GoalCardStatus]) -> some View {
+        let weekly = list.filter { states[$0.id] == .focus }.reduce(0) { $0 + $1.weeklyTargetMinutes }
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .center, spacing: 10) {
+                Image(systemName: theme.symbol)
+                    .font(.system(size: 12, weight: .bold))
+                    .foregroundStyle(theme.ink)
+                    .frame(width: 26, height: 26)
+                    .background(theme.gradient, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                Text("\(Text(theme.displayName))\(Text(" · \(list.count)").foregroundStyle(Glow.inkSoft).fontWeight(.semibold))")
+                    .font(Glow.body(15, weight: .heavy))
+                Spacer()
+                if weekly > 0 {
+                    Text("\(CapacityModel.format(weekly))/wk")
+                        .font(Glow.body(12, weight: .heavy)).foregroundStyle(Glow.inkSoft)
+                }
+            }
+            .padding(.bottom, 6)
+            ForEach(list, id: \.id) { goal in
+                goalRow(goal, state: states[goal.id] ?? .focus, status: statuses[goal.id] ?? goal.cardStatus())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .glowCard(radius: 18)
+    }
+
+    /// Every active goal, A–Z, in one card.
+    private func plainSection(_ list: [Goal], states: [UUID: GoalFocus], statuses: [UUID: GoalCardStatus]) -> some View {
+        VStack(alignment: .leading, spacing: 0) {
+            Text("\(Text("All goals"))\(Text(" · \(list.count)").foregroundStyle(Glow.inkSoft).fontWeight(.semibold))")
+                .font(Glow.body(15, weight: .heavy))
+                .padding(.bottom, 6)
+            ForEach(list, id: \.id) { goal in
+                goalRow(goal, state: states[goal.id] ?? .focus, status: statuses[goal.id] ?? goal.cardStatus())
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.top, 12)
+        .padding(.bottom, 6)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .glowCard(radius: 18)
     }
 
@@ -481,5 +576,27 @@ struct FocusStateSheet: View {
         var states = Dictionary(goals.map { ($0.id, $0.focusState) }, uniquingKeysWith: { a, _ in a })
         states[goal.id] = state
         return CapacityModel.load(goals, states: states)
+    }
+}
+
+/// How the Goals tab groups its list.
+enum GoalSort: String, CaseIterable, Identifiable {
+    case focus, theme, alphabetical
+    var id: String { rawValue }
+
+    var label: String {
+        switch self {
+        case .focus: "Focus"
+        case .theme: "Theme"
+        case .alphabetical: "A–Z"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .focus: "scope"
+        case .theme: "circle.grid.2x2"
+        case .alphabetical: "textformat"
+        }
     }
 }

@@ -41,7 +41,7 @@ class HealthKitSyncService {
             return HealthKitSyncResult(syncedGoalsCount: 0, totalDurationImported: 0, errors: ["HealthKit not available"])
         }
 
-        let healthKitGoals = goals.filter { $0.healthKitSyncEnabled && $0.healthKitMetric != nil }
+        let healthKitGoals = goals.filter { $0.status == .active && $0.healthKitSyncEnabled && $0.healthKitMetric != nil }
 
         guard !healthKitGoals.isEmpty else {
             return HealthKitSyncResult(syncedGoalsCount: 0, totalDurationImported: 0, errors: ["No goals with HealthKit sync enabled"])
@@ -137,7 +137,7 @@ class HealthKitSyncService {
     func startHealthKitObservers(for goals: [Goal]) -> [HKObserverQuery] {
         guard healthKitManager.isHealthKitAvailable else { return [] }
 
-        let healthKitGoals = goals.filter { $0.healthKitSyncEnabled && $0.healthKitMetric != nil }
+        let healthKitGoals = goals.filter { $0.status == .active && $0.healthKitSyncEnabled && $0.healthKitMetric != nil }
         let uniqueMetrics = Set(healthKitGoals.compactMap { $0.healthKitMetric })
 
         var observers: [HKObserverQuery] = []

@@ -28,6 +28,8 @@ struct GlowPlayButton: View {
     private var ringWidth: CGFloat { size > 40 ? 3 : 2.5 }
     /// From the edge to the middle of the ring.
     private var ringInset: CGFloat { (size > 40 ? 3 : 2) + size * 0.1 }
+    /// How far the gradient disc sits inside the frame on a `.gradient` button.
+    private var discInset: CGFloat { size * 0.06 }
 
     /// The ring shows only on a `.gradient` button with some progress.
     private var ringProgress: Double? {
@@ -44,8 +46,11 @@ struct GlowPlayButton: View {
                 case .solid:
                     Circle().fill(theme.ink)
                 case .gradient:
+                    // The disc sits a little inside the frame; the ring keeps its size,
+                    // and the tap target stays the full frame.
                     Circle()
                         .fill(theme.gradient)
+                        .padding(discInset)
                         .shadow(color: Glow.cardShadow, radius: 3, y: 1)
                     if let progress = ringProgress {
                         // The progress ring sits inside the fill, around the symbol —
