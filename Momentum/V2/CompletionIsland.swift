@@ -401,10 +401,12 @@ private struct IslandContent: View {
                 } label: {
                     Text(action == .stop ? "Stop" : "Keep going")
                         .font(.system(size: 12.5, weight: .heavy))
-                        .foregroundStyle(primary ? Glow.onInk : Glow.ink)
+                        // Theme control colours read in both modes; a fixed white pill
+                        // with adaptive ink went white-on-white in dark mode.
+                        .foregroundStyle(primary ? toast.theme.onControl : Glow.ink)
                         .padding(.horizontal, 12)
                         .padding(.vertical, 8)
-                        .background(primary ? AnyShapeStyle(toast.theme.ink) : AnyShapeStyle(Color.white.opacity(0.9)), in: Capsule())
+                        .background(primary ? AnyShapeStyle(toast.theme.control) : AnyShapeStyle(Glow.card), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }
@@ -464,7 +466,7 @@ private struct CountDots: View {
         HStack(spacing: 4) {
             ForEach(0..<total, id: \.self) { i in
                 Circle()
-                    .fill(i < done ? AnyShapeStyle(theme.ink) : AnyShapeStyle(Glow.ink.opacity(0.14)))
+                    .fill(i < done ? AnyShapeStyle(theme.accent) : AnyShapeStyle(Glow.ink.opacity(0.14)))
                     .frame(width: 8, height: 8)
             }
         }
@@ -487,9 +489,9 @@ private struct MoodButtons: View {
                 } label: {
                     Image(systemName: picked == mood ? "checkmark" : mood.symbol)
                         .font(.system(size: 13, weight: .bold))
-                        .foregroundStyle(picked == mood ? Glow.onInk : Glow.ink)
+                        .foregroundStyle(picked == mood ? toast.theme.onControl : Glow.ink)
                         .frame(width: 34, height: 34)
-                        .background(picked == mood ? AnyShapeStyle(toast.theme.ink) : AnyShapeStyle(Color.white.opacity(0.9)), in: Circle())
+                        .background(picked == mood ? AnyShapeStyle(toast.theme.control) : AnyShapeStyle(Glow.card), in: Circle())
                 }
                 .buttonStyle(.plain)
                 .accessibilityLabel("Felt \(mood.label.lowercased())")
@@ -507,7 +509,7 @@ private struct TimerLine: View {
         GeometryReader { geo in
             Capsule().fill(Glow.ink.opacity(0.06))
                 .overlay(alignment: .leading) {
-                    Capsule().fill(theme.ink.opacity(0.35)).frame(width: geo.size.width * remaining)
+                    Capsule().fill(theme.accent.opacity(0.4)).frame(width: geo.size.width * remaining)
                 }
         }
         .frame(height: 2)
@@ -556,7 +558,8 @@ private struct DayDoneContent: View {
                 Button { island.dismiss() } label: {
                     Text("Nice")
                         .font(.system(size: 13.5, weight: .heavy))
-                        .foregroundStyle(Glow.ink)
+                        // White on the sunset gradient in both modes, so the text stays dark.
+                        .foregroundStyle(Color(glowHex: 0x1C1C1E))
                         .frame(maxWidth: .infinity).padding(.vertical, 11)
                         .background(.white, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
                 }

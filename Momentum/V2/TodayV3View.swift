@@ -45,14 +45,7 @@ struct TodayV3View: View {
             let snap = TodaySnapshot(sessions: sessions, now: now, dayStrip: dayStrip,
                                      weatherCondition: weatherCondition, moments: momentStore.moments,
                                      runningGoalID: sessions.first { $0.id == activeSessionID }?.goal?.id)
-            let sections = TodaySection.allCases.compactMap { s -> (TodaySection, Int)? in
-                let n = switch s {
-                case .now: snap.ranked.count
-                case .waiting: snap.waiting.count
-                case .done: snap.done.count
-                }
-                return n > 0 ? (s, n) : nil
-            }
+            let sections = TodayPill.pills(for: snap)
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -91,13 +84,17 @@ struct TodayV3View: View {
                     if !snap.waiting.isEmpty {
                         let byID = Dictionary(snap.waiting.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                         let single = snap.laterGroups.count == 1
+                        // The first group's pill lands on the "Later" label, so it stays in view.
                         GlowSectionLabel(text: single ? snap.laterGroups[0].title : "Later").padding(.top, 6)
-                            .modifier(SectionAnchor(section: .waiting, positions: $sectionY))
+                            .modifier(SectionAnchor(section: .later(snap.laterGroups.first?.id ?? ""), positions: $sectionY))
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(snap.laterGroups) { group in
                                 if !single {
+                                    let isFirst = group.id == snap.laterGroups.first?.id
                                     LaterGroupHeader(group: group)
-                                        .padding(.top, group.id == snap.laterGroups.first?.id ? 0 : 8)
+                                        .padding(.top, isFirst ? 0 : 8)
+                                        .modifier(SectionAnchor(section: .later(group.id), positions: $sectionY,
+                                                                enabled: !isFirst))
                                 }
                                 ForEach(group.ids.compactMap { byID[$0] }) { session in
                                     WaitingRow(session: session, status: snap.status[session.id],
@@ -151,7 +148,7 @@ struct TodayV3View: View {
             // Highlight the section under the pills (the last one whose top has scrolled up to them).
             .onScrollGeometryChange(for: TodaySection?.self) { geo in
                 let top = geo.contentOffset.y + geo.contentInsets.top - 8 + 24
-                let present = sections.map(\.0)
+                let present = sections.map(\.section)
                 // Scrolled to the end: the last section can't reach the pills, so it wins.
                 // (containerSize excludes the insets.)
                 let visibleTop = geo.contentOffset.y + geo.contentInsets.top
@@ -170,7 +167,7 @@ struct TodayV3View: View {
             .contentMargins(.top, sections.count > 1 ? 46 : 0, for: .scrollContent)
             .overlay(alignment: .top) {
                 if sections.count > 1 {
-                    TodaySectionPills(sections: sections, active: activeSection ?? sections.first?.0) { section in
+                    TodaySectionPills(pills: sections, active: activeSection ?? sections.first?.section) { section in
                         tappedSection = section
                         activeSection = section
                         withAnimation(.snappy) { proxy.scrollTo(section, anchor: .top) }
@@ -228,23 +225,34 @@ struct TodayV3View: View {
 
 // MARK: - Section pills
 
-enum TodaySection: String, CaseIterable, Hashable {
-    case now, waiting, done
+enum TodaySection: Hashable {
+    case now
+    /// One of Later's groups, by `LaterGroup.id`.
+    case later(String)
+    case done
+}
 
-    var title: String {
-        switch self {
-        case .now: "This moment"
-        case .waiting: "Later"
-        case .done: "Done today"
-        }
-    }
+/// A pill over Today: This moment, each Later group, Done today.
+struct TodayPill: Identifiable {
+    let section: TodaySection
+    let title: String
+    let symbol: String
+    let count: Int
+    var id: TodaySection { section }
 
-    var symbol: String {
-        switch self {
-        case .now: "sparkles"
-        case .waiting: "clock"
-        case .done: "checkmark.circle.fill"
+    @MainActor
+    fileprivate static func pills(for snap: TodaySnapshot) -> [TodayPill] {
+        var pills: [TodayPill] = []
+        if !snap.ranked.isEmpty {
+            pills.append(TodayPill(section: .now, title: "This moment", symbol: "sparkles", count: snap.ranked.count))
         }
+        for group in snap.laterGroups {
+            pills.append(TodayPill(section: .later(group.id), title: group.title, symbol: group.symbol, count: group.ids.count))
+        }
+        if !snap.done.isEmpty {
+            pills.append(TodayPill(section: .done, title: "Done today", symbol: "checkmark.circle.fill", count: snap.done.count))
+        }
+        return pills
     }
 }
 
@@ -252,34 +260,41 @@ enum TodaySection: String, CaseIterable, Hashable {
 private struct SectionAnchor: ViewModifier {
     let section: TodaySection
     @Binding var positions: [TodaySection: CGFloat]
+    /// Off where another view already anchors this section.
+    var enabled = true
 
     func body(content: Content) -> some View {
-        content
-            .id(section)
-            .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("todayContent")).minY } action: {
-                positions[section] = $0
-            }
+        if enabled {
+            content
+                .id(section)
+                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("todayContent")).minY } action: {
+                    positions[section] = $0
+                }
+        } else {
+            content
+        }
     }
 }
 
 private struct TodaySectionPills: View {
-    let sections: [(TodaySection, Int)]
+    let pills: [TodayPill]
     let active: TodaySection?
     var onTap: (TodaySection) -> Void
 
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView(.horizontal) {
             GlassEffectContainer(spacing: 6) {
                 HStack(spacing: 6) {
-                    ForEach(sections, id: \.0) { section, count in
-                        let on = section == active
+                    ForEach(pills) { pill in
+                        let on = pill.section == active
                         Button {
-                            onTap(section)
+                            onTap(pill.section)
                         } label: {
                             HStack(spacing: 5) {
-                                Image(systemName: section.symbol).font(.system(size: 11, weight: .bold))
-                                Text(section.title).font(Glow.body(13, weight: .bold))
-                                Text("\(count)").font(Glow.body(12, weight: .semibold))
+                                Image(systemName: pill.symbol).font(.system(size: 11, weight: .bold))
+                                Text(pill.title).font(Glow.body(13, weight: .bold)).lineLimit(1)
+                                Text("\(pill.count)").font(Glow.body(12, weight: .semibold))
                                     .foregroundStyle(on ? Glow.onInk.opacity(0.7) : Glow.inkSoft)
                             }
                             .foregroundStyle(on ? Glow.onInk : Glow.ink)
@@ -289,6 +304,7 @@ private struct TodaySectionPills: View {
                         }
                         .buttonStyle(.plain)
                         .accessibilityAddTraits(on ? .isSelected : [])
+                        .id(pill.section)
                     }
                 }
                 .padding(.horizontal, 20)
@@ -297,6 +313,12 @@ private struct TodaySectionPills: View {
         }
         .scrollIndicators(.hidden)
         .animation(.snappy, value: active)
+        // With a pill per Later group the row can outrun the screen: keep the lit one in view.
+        .onChange(of: active) { _, section in
+            guard let section else { return }
+            withAnimation(.snappy) { proxy.scrollTo(section, anchor: .center) }
+        }
+        } // ScrollViewReader
     }
 }
 

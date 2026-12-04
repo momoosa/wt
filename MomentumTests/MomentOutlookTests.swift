@@ -176,6 +176,19 @@ struct MomentOutlookTests {
         #expect(more[1].ids == [e, c])
     }
 
+    @Test func conditionsComeBeforeLaterTodayAndTomorrow() {
+        let a = UUID(), b = UUID(), c = UUID(), d = UUID(), e = UUID(), f = UUID()
+        let groups = TodayLater.groups([
+            (a, LaterSlot(date: date(day: 3, hour: 17))),
+            (b, LaterSlot(date: date(day: 3, hour: 18))),
+            (c, LaterSlot(date: date(day: 4, hour: 8))),
+            (d, LaterSlot(date: date(day: 4, hour: 9))),
+            (e, LaterSlot(waitsOn: [.place(.home)])),
+            (f, LaterSlot(waitsOn: [.place(.home)])),
+        ], now: thursday10, calendar: calendar)
+        #expect(groups.map(\.title) == ["When you're at home", "Later today", "Tomorrow"])
+    }
+
     @Test func aLoneGroupKeepsItsName() {
         let groups = TodayLater.groups([(UUID(), LaterSlot(date: date(day: 5, hour: 7)))], now: thursday10, calendar: calendar)
         #expect(groups.map(\.title) == ["For the weekend"])

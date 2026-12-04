@@ -80,13 +80,14 @@ enum TodayLater {
             members[key, default: []].append((id, slot))
         }
 
-        // Soonest first: now → timed groups by their earliest time → conditions → anything else.
+        // Now → conditions (getting home or the sun coming out can happen any minute)
+        // → timed groups by their earliest time → anything else.
         func rank(_ k: Key) -> (Int, Date) {
             let soonest = members[k]?.compactMap(\.1.date).min() ?? .distantFuture
             switch k {
             case .now: return (0, .distantPast)
-            case .today, .tomorrow, .weekend, .day, .nextWeek: return (1, soonest)
-            case .condition: return (2, .distantFuture)
+            case .condition: return (1, .distantFuture)
+            case .today, .tomorrow, .weekend, .day, .nextWeek: return (2, soonest)
             case .other: return (3, .distantFuture)
             }
         }

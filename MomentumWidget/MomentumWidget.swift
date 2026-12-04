@@ -336,7 +336,6 @@ struct WidgetPlayButton: View {
                 Circle().fill(item.theme.ink)
             case .gradient:
                 Circle().fill(item.theme.gradient)
-                    .overlay(Circle().strokeBorder(Glow.card, lineWidth: 2))
                 if item.fraction > 0 {
                     let inset = 2 + size * 0.1
                     Circle().stroke(item.theme.ink.opacity(0.14), lineWidth: 2.5).padding(inset)

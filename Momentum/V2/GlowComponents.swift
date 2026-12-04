@@ -11,7 +11,7 @@ import MomentumKit
 // MARK: - Play button
 
 /// Top three on Today + goal detail use `.solid` (theme ink, white triangle).
-/// Rows on white use `.gradient` (theme gradient, ink triangle, white rim).
+/// Rows on white use `.gradient` (theme gradient, ink triangle).
 struct GlowPlayButton: View {
     enum Style { case solid, gradient }
 
@@ -26,7 +26,7 @@ struct GlowPlayButton: View {
     let action: () -> Void
 
     private var ringWidth: CGFloat { size > 40 ? 3 : 2.5 }
-    /// From the edge to the middle of the ring: clear of the white rim.
+    /// From the edge to the middle of the ring.
     private var ringInset: CGFloat { (size > 40 ? 3 : 2) + size * 0.1 }
 
     /// The ring shows only on a `.gradient` button with some progress.
@@ -46,7 +46,6 @@ struct GlowPlayButton: View {
                 case .gradient:
                     Circle()
                         .fill(theme.gradient)
-                        .overlay(Circle().strokeBorder(Glow.card, lineWidth: size > 40 ? 3 : 2))
                         .shadow(color: Glow.cardShadow, radius: 3, y: 1)
                     if let progress = ringProgress {
                         // The progress ring sits inside the fill, around the symbol —
