@@ -451,6 +451,7 @@ private struct LiveTimer: View {
             let s = 724 + Int(ctx.date.timeIntervalSinceReferenceDate) % 600
             VStack(spacing: 4) {
                 Text(String(format: "%d:%02d", s / 60, s % 60)).font(.system(size: 40, weight: .heavy)).monospacedDigit()
+                    .tickingNumbers(s)
                 Text("of 20 min").font(Glow.body(13, weight: .bold)).opacity(0.7)
             }
             .foregroundStyle(theme.ink)

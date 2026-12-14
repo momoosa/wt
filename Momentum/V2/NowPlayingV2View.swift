@@ -76,9 +76,11 @@ struct NowPlayingV2View: View {
                             .onTapGesture { if hasIntervals { toggleList() } }
                         Spacer(minLength: 12)
                         if hasIntervals, let name = intervalTimer.currentIntervalName {
-                            Text(intervalTimer.currentInterval?.repsTarget.map { "Now: \(name) · \(Self.reps($0))" }
+                            Text(intervalTimer.currentInterval?.repsTarget.map { "Now: \(name) · \(Self.repsLine($0, timer: intervalTimer))" }
                                  ?? "Now: \(name) · \(Self.clock(TimeInterval(intervalTimer.secondsRemaining))) left")
                                 .font(Glow.body(14, weight: .bold))
+                                .monospacedDigit()
+                                .tickingNumbers(intervalTimer.currentIsCounter ? intervalTimer.currentRepsDone : intervalTimer.secondsRemaining)
                                 .foregroundStyle(theme.ink.opacity(0.8))
                                 .padding(.bottom, 12)
                         }
@@ -234,6 +236,7 @@ struct NowPlayingV2View: View {
                     .font(Glow.body(13, weight: .bold))
                     .opacity(0.75)
                     .monospacedDigit()
+                    .tickingNumbers(Int(elapsed))
             }
             Spacer()
         }
@@ -262,16 +265,19 @@ struct NowPlayingV2View: View {
                 Text(Self.clock(elapsed))
                     .font(.system(size: 14, weight: .heavy))
                     .monospacedDigit()
+                    .tickingNumbers(Int(elapsed))
             } else {
                 VStack(spacing: 4) {
                     Text(Self.clock(elapsed))
                         .font(.system(size: 56, weight: .heavy))
                         .monospacedDigit()
-                        .contentTransition(.numericText())
+                        .tickingNumbers(Int(elapsed))
                     if target > 0 {
                         Text("\(Int(min(progress, 9.99) * 100))% complete")
                             .font(Glow.body(14, weight: .bold))
+                            .monospacedDigit()
                             .opacity(0.75)
+                            .tickingNumbers(Int(min(progress, 9.99) * 100))
                     }
                     if let ghost {
                         let diff = Int(((ghost - elapsed) / 60).rounded())
@@ -307,7 +313,9 @@ struct NowPlayingV2View: View {
             .accessibilityLabel(activeSessionDetails.isPaused ? "Resume" : "Pause")
 
             Button {
-                if hasIntervals {
+                if intervalTimer.currentIsCounter {
+                    intervalTimer.logRep()
+                } else if hasIntervals {
                     intervalTimer.skipToNext()
                 } else {
                     // "Add time": started 5 minutes earlier.
@@ -316,8 +324,19 @@ struct NowPlayingV2View: View {
             } label: {
                 Group {
                     if intervalTimer.currentIsCounter {
-                        // Counter steps wait here — the skip control becomes "Done" (§17.6).
-                        Text("Done").font(Glow.body(15, weight: .heavy))
+                        // Counter steps wait here: each tap logs a rep (or set); the
+                        // last one finishes the step. Without a number it's just "Done".
+                        if let total = intervalTimer.currentRepsTotal {
+                            VStack(spacing: -1) {
+                                Text("+1").font(Glow.body(17, weight: .heavy))
+                                Text("\(intervalTimer.currentRepsDone)/\(total)")
+                                    .font(Glow.body(10.5, weight: .heavy)).opacity(0.7)
+                                    .monospacedDigit()
+                                    .tickingNumbers(intervalTimer.currentRepsDone)
+                            }
+                        } else {
+                            Text("Done").font(Glow.body(15, weight: .heavy))
+                        }
                     } else {
                         Image(systemName: hasIntervals ? "forward.end.fill" : "plus")
                             .font(.system(size: 20, weight: .bold))
@@ -325,8 +344,17 @@ struct NowPlayingV2View: View {
                 }
                 .frame(width: 58, height: 58)
                 .background(.white.opacity(intervalTimer.currentIsCounter ? 0.75 : 0.45), in: Circle())
+                .contentShape(Circle())
             }
-            .accessibilityLabel(intervalTimer.currentIsCounter ? "Done set" : (hasIntervals ? "Skip to next interval" : "Add five minutes"))
+            .contextMenu {
+                if intervalTimer.currentIsCounter {
+                    Button("Skip step", systemImage: "forward.end.fill") { intervalTimer.skipToNext() }
+                }
+            }
+            .accessibilityLabel(intervalTimer.currentIsCounter
+                                ? (intervalTimer.currentRepsTotal == nil ? "Done"
+                                   : "Log one, \(intervalTimer.currentRepsDone) of \(intervalTimer.currentRepsTotal ?? 0) done")
+                                : (hasIntervals ? "Skip to next interval" : "Add five minutes"))
         }
         .buttonStyle(.plain)
         .padding(.top, 8)
@@ -379,6 +407,12 @@ struct NowPlayingV2View: View {
         r.allSatisfy(\.isNumber) ? "\(r) reps" : r
     }
 
+    /// The current counter step: "4 of 10 reps", "1 of 3 sets", or the bare target.
+    static func repsLine(_ r: String, timer: IntervalTimerManager) -> String {
+        guard let total = timer.currentRepsTotal else { return reps(r) }
+        return "\(timer.currentRepsDone) of \(total) \(timer.currentRepsUnit)"
+    }
+
     static func clock(_ t: TimeInterval) -> String {
         let s = max(Int(t), 0)
         let h = s / 3600, m = (s % 3600) / 60, sec = s % 60
@@ -401,12 +435,15 @@ private struct IntervalSetlist: View {
                         HStack(alignment: .firstTextBaseline) {
                             Text(name).font(Glow.heading(24))
                             Spacer()
-                            Text(timer.currentInterval?.repsTarget.map(NowPlayingV2View.reps)
+                            Text(timer.currentInterval?.repsTarget.map { NowPlayingV2View.repsLine($0, timer: timer) }
                                  ?? NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining)))
                                 .font(.system(size: 28, weight: .heavy))
                                 .monospacedDigit()
+                                .tickingNumbers(timer.currentIsCounter ? timer.currentRepsDone : timer.secondsRemaining)
                         }
-                        GlowPaceBar(fraction: timer.currentIntervalProgress, fill: theme.ink)
+                        GlowPaceBar(fraction: timer.currentIntervalProgress, fill: theme.ink, animated: true)
+                            // A fresh bar per step, so it starts empty instead of sweeping back.
+                            .id(timer.currentIntervalIndex)
                         HStack {
                             Text("\(timer.currentIntervalIndex + 1) of \(timer.totalIntervals)")
                             Spacer()
@@ -434,6 +471,7 @@ private struct IntervalSetlist: View {
                                  : NowPlayingV2View.clock(TimeInterval(item.interval?.durationSeconds ?? 0))))
                             .font(Glow.body(13, weight: .bold))
                             .monospacedDigit()
+                            .tickingNumbers(isCurrent ? timer.secondsRemaining : 0)
                     }
                     .opacity(item.isCompleted ? 0.5 : 1)
                     .padding(.horizontal, 14)
@@ -452,5 +490,14 @@ private struct IntervalSetlist: View {
         let next = timer.currentIntervalIndex + 1
         guard next < timer.intervalSessions.count else { return nil }
         return timer.intervalSessions[next].interval?.name
+    }
+}
+
+extension View {
+    /// Live numbers (timers, counts) roll digit by digit as they change. The animation
+    /// is scoped to the text, so it never catches the screen's drag-to-dismiss offset.
+    func tickingNumbers<V: BinaryInteger>(_ value: V) -> some View {
+        contentTransition(.numericText(value: Double(value)))
+            .animation(.snappy(duration: 0.3), value: value)
     }
 }

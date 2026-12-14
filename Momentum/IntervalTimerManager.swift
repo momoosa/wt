@@ -72,6 +72,39 @@ final class IntervalTimerManager {
     /// The current step is a counter ("10 reps"): it waits for Done instead of counting down.
     var currentIsCounter: Bool { currentInterval?.isCounter ?? false }
 
+    /// What a counter step counts to: "10" is 10 reps, "3 × 10" is 3 sets. nil when
+    /// the target isn't a number ("max") — then the step just waits for Done.
+    var currentRepsTotal: Int? { currentInterval?.repsTarget.flatMap(Self.countTarget) }
+
+    /// Reps (or sets) logged on the current counter step. Stored in the session's
+    /// elapsedSeconds, which counter steps otherwise don't use.
+    var currentRepsDone: Int { currentIsCounter ? (currentIntervalSession?.elapsedSeconds ?? 0) : 0 }
+
+    /// "3 × 10" counts sets; a plain number counts reps.
+    static func countTarget(_ target: String) -> Int? {
+        let parts = target.split(whereSeparator: { $0 == "×" || $0 == "x" || $0 == "X" })
+            .map { $0.trimmingCharacters(in: .whitespaces) }
+        guard let first = parts.first, let n = Int(first), n > 0 else { return nil }
+        return n
+    }
+
+    /// Unit for the counter: sets for "3 × 10", reps otherwise.
+    var currentRepsUnit: String {
+        (currentInterval?.repsTarget?.contains("×") ?? false) ? "sets" : "reps"
+    }
+
+    /// Logs one rep (or set). Reaching the target finishes the step.
+    func logRep() {
+        guard currentIsCounter, let current = currentIntervalSession else { return }
+        guard let total = currentRepsTotal else { skipToNext(); return }
+        current.elapsedSeconds = min(current.elapsedSeconds + 1, total)
+        if current.elapsedSeconds >= total {
+            completeCurrentInterval()
+        } else {
+            HapticFeedbackManager.trigger(.light)
+        }
+    }
+
     var totalIntervals: Int {
         intervalSessions.count
     }
@@ -83,6 +116,10 @@ final class IntervalTimerManager {
     /// Progress through the current interval (0.0 to 1.0)
     var currentIntervalProgress: Double {
         guard let interval = currentInterval else { return 0 }
+        if interval.isCounter {
+            guard let reps = currentRepsTotal else { return 0 }
+            return Double(currentRepsDone) / Double(reps)
+        }
         let total = interval.durationSeconds
         guard total > 0 else { return 0 }
         let elapsed = total - secondsRemaining
@@ -357,15 +394,16 @@ final class IntervalTimerManager {
         guard let current = currentIntervalSession else { return }
         
         current.isCompleted = true
-        current.elapsedSeconds = current.interval?.durationSeconds ?? 0
+        if !(current.interval?.isCounter ?? false) { current.elapsedSeconds = current.interval?.durationSeconds ?? 0 }
         onIntervalComplete?(current)
         
+        // End of a step: a clear double tap, distinct from the start buzz.
         HapticFeedbackManager.trigger(.success)
         
-        advanceToNextInterval()
+        advanceToNextInterval(haptic: false)
     }
     
-    private func advanceToNextInterval() {
+    private func advanceToNextInterval(haptic: Bool = true) {
         let nextIndex = currentIntervalIndex + 1
         
         if nextIndex >= intervalSessions.count {
@@ -378,13 +416,15 @@ final class IntervalTimerManager {
             return
         }
         
-        // Start transition period before next interval
+        // Start transition period before next interval. The next step shows its full
+        // time (and an empty bar) during the break rather than the last step's 0:00.
         currentIntervalIndex = nextIndex
+        secondsRemaining = currentIntervalSession?.interval?.durationSeconds ?? 0
         transitionSecondsRemaining = transitionDuration
         phase = .transition
         onPhaseChange?(.transition)
         
-        HapticFeedbackManager.trigger(.medium)
+        if haptic { HapticFeedbackManager.trigger(.medium) }
     }
     
     private func finishTransition() {
@@ -392,6 +432,7 @@ final class IntervalTimerManager {
         phase = .playing
         onPhaseChange?(.playing)
         
-        HapticFeedbackManager.trigger(.rigid)
+        // The break is over: a firm buzz as the next step starts.
+        HapticFeedbackManager.trigger(.heavy)
     }
 }

@@ -152,12 +152,15 @@ struct GlowPaceBar: View {
     var track: Color = .white.opacity(0.45)
     var fill: Color = Glow.ink
     var height: CGFloat = 6
+    /// Glide between updates — for live timers that tick once a second.
+    var animated = false
 
     var body: some View {
         GeometryReader { geo in
             ZStack(alignment: .leading) {
                 Capsule().fill(track)
                 Capsule().fill(fill).frame(width: max(height, geo.size.width * min(max(fraction, 0), 1)))
+                    .animation(animated ? .linear(duration: 1) : nil, value: fraction)
             }
         }
         .frame(height: height)
