@@ -251,7 +251,10 @@ enum GoalEditorV2Saver {
         let wanted = d.session == .intervals ? d.items : []
         let steps = IntervalItem.expand(wanted)
 
-        if let current, !steps.isEmpty, layout(of: current) == wanted { return }   // unchanged
+        if let current, !steps.isEmpty, layout(of: current) == wanted {   // unchanged
+            attachToToday(current, goal: goal, context: context)
+            return
+        }
         if current == nil && steps.isEmpty { return }
 
         for old in goal.intervalLists ?? [] {
@@ -272,6 +275,23 @@ enum GoalEditorV2Saver {
         list.goal = goal
         context.insert(list)
         goal.intervalLists = [list]
+        attachToToday(list, goal: goal, context: context)
+    }
+
+    /// Gives today's session its copy of the routine now. Otherwise starting it right after
+    /// saving runs a plain timer until something else refreshes today's sessions.
+    private static func attachToToday(_ list: IntervalList, goal: Goal, context: ModelContext) {
+        for session in goal.goalSessions ?? [] {
+            guard let day = session.day, Calendar.current.isDateInToday(day.startDate),
+                  !(session.intervalLists ?? []).contains(where: { $0.list?.id == list.id }) else { continue }
+            let listSession = IntervalListSession(list: list, orderIndex: 0, goal: session)
+            context.insert(listSession)
+            for intervalSession in listSession.intervals ?? [] {
+                context.insert(intervalSession)
+            }
+            if session.intervalLists == nil { session.intervalLists = [] }
+            session.intervalLists?.append(listSession)
+        }
     }
 
     /// Today's copies of a routine that hasn't been started yet.

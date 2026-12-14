@@ -185,6 +185,7 @@ struct GoalEditorV2View: View {
     @State private var confirmDiscard = false
     @State private var newMoment: Moment?
     @State private var showPairedApps = false
+    @State private var showRoutine = false
     @State private var store = MomentStore.shared
 
     init(goal: Goal, isNew: Bool, prefilled: String?, initial: GoalDraft, goals: [Goal], dirty: Binding<Bool>) {
@@ -200,6 +201,16 @@ struct GoalEditorV2View: View {
     private var th: GlowTheme { draft.theme }
 
     var body: some View {
+        NavigationStack {
+            editor
+                .toolbar(.hidden, for: .navigationBar)
+                .navigationDestination(isPresented: $showRoutine) {
+                    IntervalRoutineScreen(items: $draft.items, theme: th, goalTitle: draft.title)
+                }
+        }
+    }
+
+    private var editor: some View {
         ZStack(alignment: .bottom) {
             Glow.paper.ignoresSafeArea()
 
@@ -491,7 +502,7 @@ struct GoalEditorV2View: View {
                 Text("Tap ✓ on Today or the widget. \(draft.rhythm == .count ? "Each tick counts one." : "Add a duration later if you like.")")
                     .font(Glow.body(12.5, weight: .regular)).foregroundStyle(Glow.inkSoft).padding(.top, 10)
             case .intervals:
-                IntervalsEditorV2(items: $draft.items, theme: th) { path in open(.step(path)) }
+                IntervalRoutineSummary(items: draft.items, theme: th) { showRoutine = true }
             }
         }
         .padding(16)
@@ -736,6 +747,8 @@ struct GoalEditorV2View: View {
     // MARK: Sheets
 
     private func open(_ s: EditorSheet) {
+        // The routine is a screen of its own, not a sheet.
+        if s == .intervals { showRoutine = true; return }
         withAnimation(.spring(duration: 0.35, bounce: 0.1)) { sheet = s }
     }
 

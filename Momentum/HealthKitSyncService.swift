@@ -105,7 +105,7 @@ class HealthKitSyncService {
                     // regardless of the goal's targetUnit
                     var primaryMetricValue: Double? = nil
                     if !goal.targetUnit.isTimeBased || metric.isCountBased {
-                        primaryMetricValue = try? await healthKitManager.fetchTodayCount(for: metric)
+                        primaryMetricValue = try? await healthKitManager.fetchCount(for: metric, from: day.startDate, to: min(day.endDate, .now))
                     }
                     
                     AppLogger.healthKit.info("Syncing HealthKit data for goal '\(goal.title)' (metric: \(metric.rawValue)) [aggregate path]")
@@ -146,7 +146,7 @@ class HealthKitSyncService {
                     // regardless of the goal's targetUnit
                     var primaryMetricValue: Double? = nil
                     if !goal.targetUnit.isTimeBased || metric.isCountBased {
-                        primaryMetricValue = try? await healthKitManager.fetchTodayCount(for: metric)
+                        primaryMetricValue = try? await healthKitManager.fetchCount(for: metric, from: day.startDate, to: min(day.endDate, .now))
                         AppLogger.healthKit.info("  - Fetched primary metric value: \(primaryMetricValue ?? 0)")
                     }
 
@@ -173,9 +173,12 @@ class HealthKitSyncService {
                 if let session = sessions.first(where: { $0.goal?.id == data.goal.id }) {
                     AppLogger.healthKit.info("  - Updating session for goal '\(data.goal.title)'")
                     untagOwnSessions(for: data.goal, day: day)
-                    session.updateHealthKitTime(data.duration)
+                    // Only write what changed, so an unchanged sync doesn't save or redraw.
+                    if session.healthKitTime != data.duration {
+                        session.updateHealthKitTime(data.duration)
+                    }
 
-                    if let value = data.primaryMetricValue {
+                    if let value = data.primaryMetricValue, session.currentValue != value {
                         session.updatePrimaryMetricValue(value)
                     }
 
@@ -193,8 +196,10 @@ class HealthKitSyncService {
                 }
             }
             
-            // Single save for all mutations
-            modelContext.safeSave()
+            // Single save for all mutations, skipped when nothing changed
+            if modelContext.hasChanges {
+                modelContext.safeSave()
+            }
         }
 
         return HealthKitSyncResult(
@@ -202,6 +207,72 @@ class HealthKitSyncService {
             totalDurationImported: totalDurationImported,
             errors: syncErrors
         )
+    }
+
+    /// When the last backfill ran, so frequent syncs (observers, foregrounding) don't repeat it.
+    private var lastBackfill: Date?
+
+    /// Health data recorded on a day the app was never opened has no Day or session to land
+    /// in, because both are only created for the day on screen. This brings the last `days`
+    /// days up to date at low priority: it creates the day and a session for each Health-linked goal that has
+    /// data on it, and re-syncs days that already exist. Runs at most every 15 minutes unless
+    /// `force` is set.
+    func backfillRecentDays(
+        for goals: [Goal],
+        modelContext: ModelContext,
+        days: Int = 7,
+        force: Bool = false
+    ) async {
+        if !force, let lastBackfill, Date.now.timeIntervalSince(lastBackfill) < 15 * 60 { return }
+        guard healthKitManager.isHealthKitAvailable else { return }
+        let healthGoals = goals.filter { $0.status == .active && $0.healthKitSyncEnabled && $0.healthKitMetric != nil }
+        guard !healthGoals.isEmpty else { return }
+
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        for offset in 1...max(days, 1) {
+            // Let the UI run between days, and stop if a newer sync replaced this one.
+            await Task.yield()
+            if Task.isCancelled { return }
+            guard let start = calendar.date(byAdding: .day, value: -offset, to: today),
+                  let end = start.endOfDay(in: calendar) else { continue }
+            let dayID = start.yearMonthDayID(with: calendar)
+            let existing = (try? modelContext.fetch(FetchDescriptor<Day>(predicate: #Predicate { $0.id == dayID })))?.first
+
+            var goalsWithData: [Goal] = []
+            for goal in healthGoals where await hasExternalData(for: goal, from: start, to: end) {
+                goalsWithData.append(goal)
+            }
+            guard existing != nil || !goalsWithData.isEmpty else { continue }
+
+            let day: Day
+            if let existing {
+                day = existing
+            } else {
+                day = Day(start: start, end: end, calendar: calendar)
+                modelContext.insert(day)
+            }
+            var daySessions = day.sessions ?? []
+            for goal in goalsWithData where !daySessions.contains(where: { $0.goal?.id == goal.id }) {
+                let session = GoalSession(title: goal.title, goal: goal, day: day)
+                modelContext.insert(session)
+                daySessions.append(session)
+            }
+            AppLogger.healthKit.info("Backfilling HealthKit data for \(dayID) (\(goalsWithData.count) goals with data)")
+            _ = await syncHealthKitData(for: healthGoals, sessions: daySessions, in: day, modelContext: modelContext)
+        }
+        // Only a finished run counts, so one cut short by a newer sync is redone next time.
+        lastBackfill = .now
+    }
+
+    /// Whether Health holds data for this goal's metric in the range (time from other apps,
+    /// or a count such as steps).
+    private func hasExternalData(for goal: Goal, from start: Date, to end: Date) async -> Bool {
+        guard let metric = goal.healthKitMetric else { return false }
+        if metric.isCountBased || !goal.targetUnit.isTimeBased {
+            return ((try? await healthKitManager.fetchCount(for: metric, from: start, to: end)) ?? 0) > 0
+        }
+        return ((try? await healthKitManager.fetchExternalDuration(for: metric, from: start, to: end)) ?? 0) > 0
     }
 
     /// Sessions this app timed and wrote to Health used to be tagged as imports, so

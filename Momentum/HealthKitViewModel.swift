@@ -60,6 +60,11 @@ class HealthKitViewModel {
         return result
     }
     
+    /// Bring recent days the app wasn't opened on up to date with Health.
+    func backfillRecentDays(for goals: [Goal], modelContext: ModelContext, force: Bool = false) async {
+        await healthKitSyncService.backfillRecentDays(for: goals, modelContext: modelContext, force: force)
+    }
+
     /// Start observing HealthKit changes for real-time updates
     func startHealthKitObservers(for goals: [Goal], onDataChange: @escaping () -> Void) {
         // Stop any existing observers first

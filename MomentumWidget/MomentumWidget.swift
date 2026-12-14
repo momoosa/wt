@@ -432,6 +432,7 @@ struct WidgetHero: View {
 struct WidgetRow: View {
     let item: WidgetItem
     var compact = false
+    var outer: Set<WidgetCorner> = []
 
     var body: some View {
         HStack(spacing: compact ? 6 : 9) {
@@ -462,7 +463,7 @@ struct WidgetRow: View {
         .padding(.trailing, compact ? 8 : 11)
         .padding(.vertical, compact ? 7 : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Glow.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(Glow.card, in: .widgetCard(14, outer: outer))
     }
 }
 
@@ -493,6 +494,7 @@ struct WidgetAllDone: View {
 /// One of Today's top three, as a slim gradient card.
 struct WidgetPill: View {
     let item: WidgetItem
+    var outer: Set<WidgetCorner> = []
 
     var body: some View {
         HStack(spacing: 6) {
@@ -512,7 +514,7 @@ struct WidgetPill: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(item.theme.gradient, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(item.theme.gradient, in: .widgetCard(12, outer: outer))
     }
 }
 
@@ -526,8 +528,10 @@ struct SmallWidgetView: View {
                 WidgetAllDone(doneCount: entry.doneCount)
             } else {
                 VStack(spacing: 5) {
-                    ForEach(top) { item in
-                        Link(destination: item.url) { WidgetPill(item: item) }
+                    ForEach(Array(top.enumerated()), id: \.element.id) { index, item in
+                        Link(destination: item.url) {
+                            WidgetPill(item: item, outer: index == 0 ? .top : index == 2 ? .bottom : [])
+                        }
                     }
                     // Keep pills the same height when fewer than three are left.
                     ForEach(top.count..<3, id: \.self) { _ in Color.clear }
@@ -553,12 +557,14 @@ struct MediumWidgetView: View {
                         WidgetHero(item: first, titleSize: 15, playSize: 34)
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(first.theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+                            .background(first.theme.gradient, in: .widgetCard(16, outer: items.count > 1 ? .leading : .all))
                     }
                     if items.count > 1 {
                         VStack(spacing: 6) {
-                            ForEach(items.dropFirst().prefix(2)) { item in
-                                Link(destination: item.url) { WidgetRow(item: item, compact: true) }
+                            ForEach(Array(items.dropFirst().prefix(2).enumerated()), id: \.element.id) { index, item in
+                                Link(destination: item.url) {
+                                    WidgetRow(item: item, compact: true, outer: index == 0 ? [.topTrailing] : [.bottomTrailing])
+                                }
                             }
                             if items.count == 2 { Spacer(minLength: 0).frame(maxHeight: .infinity) }
                         }
@@ -579,6 +585,7 @@ struct MediumWidgetView: View {
 /// Second and third of the top three: a half-width gradient card.
 struct WidgetMiniCard: View {
     let item: WidgetItem
+    var outer: Set<WidgetCorner> = []
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -605,7 +612,7 @@ struct WidgetMiniCard: View {
         .foregroundStyle(item.theme.ink)
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(item.theme.gradient, in: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        .background(item.theme.gradient, in: .widgetCard(16, outer: outer))
     }
 }
 
@@ -634,12 +641,14 @@ struct LargeWidgetView: View {
                     WidgetHero(item: first, titleSize: 17, playSize: 38)
                         .padding(13)
                         .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
-                        .background(first.theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .background(first.theme.gradient, in: .widgetCard(18, outer: pair.isEmpty && later.isEmpty ? .bottom : Set<WidgetCorner>()))
                 }
                 if !pair.isEmpty {
                     HStack(spacing: 7) {
-                        ForEach(pair) { item in
-                            Link(destination: item.url) { WidgetMiniCard(item: item) }
+                        ForEach(Array(pair.enumerated()), id: \.element.id) { index, item in
+                            Link(destination: item.url) {
+                                WidgetMiniCard(item: item, outer: !later.isEmpty ? [] : index == 0 ? [.bottomLeading] : [.bottomTrailing])
+                            }
                         }
                         if pair.count == 1 { Color.clear.frame(maxWidth: .infinity) }
                     }
@@ -652,8 +661,11 @@ struct LargeWidgetView: View {
                         .foregroundStyle(Glow.inkSoft)
                         .padding(.horizontal, 4)
                         .padding(.top, 2)
-                    ForEach(later) { item in
-                        Link(destination: item.url) { WidgetRow(item: item, compact: true).frame(height: 42) }
+                    ForEach(Array(later.enumerated()), id: \.element.id) { index, item in
+                        Link(destination: item.url) {
+                            WidgetRow(item: item, compact: true, outer: index == later.count - 1 ? .bottom : [])
+                                .frame(height: 42)
+                        }
                     }
                 }
             } else {
@@ -720,4 +732,32 @@ private extension WidgetItem {
     MomentumWidget()
 } timeline: {
     SimpleEntry(date: .now, recommendations: WidgetItem.samples, configuration: ConfigurationAppIntent())
+}
+
+// MARK: Card shape
+
+/// A corner of a card that sits against the matching corner of the widget.
+enum WidgetCorner: Hashable { case topLeading, topTrailing, bottomLeading, bottomTrailing }
+
+extension Set where Element == WidgetCorner {
+    static let top: Self = [.topLeading, .topTrailing]
+    static let bottom: Self = [.bottomLeading, .bottomTrailing]
+    static let leading: Self = [.topLeading, .bottomLeading]
+    static let all: Self = [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing]
+}
+
+extension Shape where Self == ConcentricRectangle {
+    /// A card whose `outer` corners follow the widget's own corner radius (concentric
+    /// with it); the rest keep `radius`.
+    static func widgetCard(_ radius: CGFloat, outer: Set<WidgetCorner>) -> ConcentricRectangle {
+        func style(_ corner: WidgetCorner) -> Edge.Corner.Style {
+            outer.contains(corner) ? .concentric : .fixed(radius)
+        }
+        return ConcentricRectangle(
+            topLeadingCorner: style(.topLeading),
+            topTrailingCorner: style(.topTrailing),
+            bottomLeadingCorner: style(.bottomLeading),
+            bottomTrailingCorner: style(.bottomTrailing)
+        )
+    }
 }

@@ -97,8 +97,7 @@ struct EditorSheetContent: View {
                               label: EditorFormat.minutes) { draft.spacing = $0 }
             case .time: timeSheet
             case .session: sessionSheet
-            case .intervals:
-                IntervalsEditorV2(items: $draft.items, theme: th) { path in open(.step(path)) }
+            case .intervals: EmptyView()   // the routine has its own screen
             case .step(let path): StepSheet(items: $draft.items, path: path, theme: th, close: close)
             case .moments: momentsSheet
             case .limits: LimitsSheet(limits: $draft.limits, theme: th)
@@ -421,7 +420,7 @@ private struct LimitsSheet: View {
 
 // MARK: - Step sheet
 
-private struct StepSheet: View {
+struct StepSheet: View {
     @Binding var items: [IntervalItem]
     let path: IntervalItem.Path
     let theme: GlowTheme
@@ -454,14 +453,14 @@ private struct StepSheet: View {
                     .padding(.top, 14).padding(.horizontal, 2)
 
                 if let reps = step.reps {
-                    EditorPresets(values: ["5", "8", "10", "12", "15", "20", "3 × 10", "3 × 12"], selection: reps,
+                    EditorPresets(values: ["5", "10", "15", "20", "3 × 10"], selection: reps,
                                   theme: theme, label: EditorFormat.reps) { r in update { $0.measure = .reps(r) } }
                 } else {
                     EditorDurationField(value: Binding(get: { step.seconds ?? 30 },
                                                        set: { v in update { $0.measure = .timed(seconds: v) } }),
                                         theme: theme, range: 5...7200, unitIsSeconds: true)
                         .padding(.top, 8)
-                    EditorPresets(values: [20, 30, 40, 60, 90, 120, 180, 240, 300, 600, 1500], selection: step.seconds ?? 30,
+                    EditorPresets(values: [30, 60, 120, 300, 600], selection: step.seconds ?? 30,
                                   theme: theme, label: EditorFormat.seconds) { v in update { $0.measure = .timed(seconds: v) } }
                 }
 
@@ -498,81 +497,17 @@ private extension Bool {
     var measureLabel: String { self ? "# Counter" : "◷ Timer" }
 }
 
-// MARK: - Intervals editor (README §17.6)
+// MARK: - Routine timeline
 
-struct IntervalsEditorV2: View {
-    @Binding var items: [IntervalItem]
+/// The routine as a bar: segments proportional to time; a rep step counts as ~45 s wide.
+struct IntervalTimeline: View {
+    let items: [IntervalItem]
     let theme: GlowTheme
-    var openStep: (IntervalItem.Path) -> Void
-
-    private var flat: [IntervalStep] { IntervalItem.expand(items) }
+    var height: CGFloat = 24
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            ScrollView(.horizontal) {
-                HStack(spacing: 6) {
-                    ForEach(IntervalTemplates.all, id: \.name) { template in
-                        Button { withAnimation(.snappy) { items = IntervalTemplates.items(named: template.name) } } label: {
-                            Text(template.name).font(Glow.body(12, weight: .heavy))
-                                .padding(.horizontal, 11).padding(.vertical, 6)
-                                .overlay(Capsule().strokeBorder(Glow.inkDim, style: StrokeStyle(lineWidth: 1.5, dash: [4, 3])))
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-                .padding(.vertical, 2)
-            }
-            .scrollIndicators(.hidden)
-
-            timeline.padding(.top, 10).padding(.bottom, 6)
-
-            HStack {
-                Text(stepsSummary)
-                Spacer()
-                Text("◷ advances on its own · # waits for “Done”")
-            }
-            .font(Glow.body(12, weight: .regular))
-            .foregroundStyle(Glow.inkSoft)
-            .padding(.bottom, 6)
-
-            ForEach(Array(items.enumerated()), id: \.offset) { i, item in
-                switch item {
-                case .step(let step):
-                    IntervalStepRow(step: step, theme: theme, divider: true) { openStep(.init(item: i, step: nil)) }
-                case .group(let times, let steps):
-                    groupView(index: i, times: times, steps: steps)
-                }
-            }
-
-            HStack(spacing: 6) {
-                addButton("+ ◷ Timed") { items.append(.step(.timed("Step", 120))) }
-                addButton("+ # Reps") { items.append(.step(.counter("Exercise", "10"))) }
-                addButton("+ Rest") { items.append(.step(.timed("Rest", 60, .rest))) }
-                addButton("+ ↻ Repeat", tinted: true) {
-                    items.append(.group(times: 3, steps: [.timed("Effort", 60), .timed("Recover", 60, .rest)]))
-                }
-            }
-            .padding(.top, 10)
-            .overlay(alignment: .top) { Rectangle().fill(Glow.hairline).frame(height: 1) }
-
-            Text("In Now playing the ring shrinks into the header and this list becomes the setlist.")
-                .font(Glow.body(11.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
-                .padding(.top, 8)
-        }
-        .padding(.top, 12)
-    }
-
-    private var stepsSummary: AttributedString {
-        let total = IntervalItem.totalSeconds(items)
-        var s = "**\(flat.count)** steps"
-        if total > 0 { s += " · **\(EditorFormat.minutes(max(1, Int((Double(total) / 60).rounded()))))**" }
-        return (try? AttributedString(markdown: s)) ?? AttributedString(s)
-    }
-
-    /// Segments proportional to time; a rep step counts as ~45 s wide.
-    private var timeline: some View {
+        let steps = IntervalItem.expand(items)
         GeometryReader { geo in
-            let steps = flat
             let weights = steps.map { CGFloat($0.seconds ?? 45) }
             let gaps = CGFloat(max(steps.count - 1, 0)) * 2
             let total = max(weights.reduce(0, +), 1)
@@ -583,10 +518,10 @@ struct IntervalsEditorV2: View {
                 }
             }
         }
-        .frame(height: 24)
-        .clipShape(RoundedRectangle(cornerRadius: 7, style: .continuous))
+        .frame(height: height)
+        .clipShape(RoundedRectangle(cornerRadius: height * 0.3, style: .continuous))
         .accessibilityElement()
-        .accessibilityLabel("Routine timeline, \(flat.count) steps")
+        .accessibilityLabel("Routine timeline, \(steps.count) steps")
     }
 
     @ViewBuilder
@@ -599,76 +534,9 @@ struct IntervalsEditorV2: View {
             Rectangle().fill(Glow.paper2)
         }
     }
-
-    private func groupView(index i: Int, times: Int, steps: [IntervalStep]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                Text("REPEAT").font(Glow.label(10.5)).tracking(1.2).foregroundStyle(theme.accent)
-                Spacer()
-                miniButton("minus") { setTimes(i, max(2, times - 1)) }
-                Text("× \(times)").font(Glow.body(15, weight: .heavy)).frame(minWidth: 30)
-                    .contentTransition(.numericText())
-                miniButton("plus") { setTimes(i, min(20, times + 1)) }
-            }
-            .padding(.bottom, 2)
-            ForEach(Array(steps.enumerated()), id: \.offset) { j, step in
-                IntervalStepRow(step: step, theme: theme, divider: false) { openStep(.init(item: i, step: j)) }
-            }
-            HStack(spacing: 14) {
-                inlineAdd("+ Timed", theme.accent) { appendToGroup(i, .timed("Step", 30)) }
-                inlineAdd("+ Reps", theme.accent) { appendToGroup(i, .counter("Exercise", "10")) }
-                inlineAdd("+ Rest", Glow.inkSoft) { appendToGroup(i, .timed("Rest", 15, .rest)) }
-            }
-            .padding(.top, 4)
-        }
-        .padding(.leading, 10)
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5).fill(theme.accent).frame(width: 3)
-        }
-        .padding(.vertical, 8)
-        .overlay(alignment: .top) { Rectangle().fill(Glow.hairline).frame(height: 1) }
-    }
-
-    private func setTimes(_ i: Int, _ times: Int) {
-        guard case .group(_, let steps) = items[i] else { return }
-        withAnimation(.snappy) { items[i] = .group(times: times, steps: steps) }
-    }
-
-    private func appendToGroup(_ i: Int, _ step: IntervalStep) {
-        guard case .group(let times, var steps) = items[i] else { return }
-        steps.append(step)
-        items[i] = .group(times: times, steps: steps)
-    }
-
-    private func miniButton(_ symbol: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 13, weight: .heavy))
-                .foregroundStyle(theme.accent)
-                .frame(width: 28, height: 28)
-                .background(theme.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func inlineAdd(_ label: String, _ color: Color, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(label).font(Glow.body(12, weight: .heavy)).foregroundStyle(color)
-        }
-        .buttonStyle(.plain)
-    }
-
-    private func addButton(_ label: String, tinted: Bool = false, action: @escaping () -> Void) -> some View {
-        Button { withAnimation(.snappy, action) } label: {
-            Text(label).font(Glow.body(12, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.8)
-                .foregroundStyle(tinted ? theme.accent : Glow.ink)
-                .frame(maxWidth: .infinity).padding(.vertical, 9)
-                .background(tinted ? theme.tint : Glow.paper, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        }
-        .buttonStyle(.plain)
-    }
 }
 
-private struct IntervalStepRow: View {
+struct IntervalStepRow: View {
     let step: IntervalStep
     let theme: GlowTheme
     let divider: Bool

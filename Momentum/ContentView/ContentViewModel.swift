@@ -55,6 +55,9 @@ class ContentViewModel {
     /// HealthKit manager
     var healthKitManager: HealthKitManaging
 
+    /// The low-priority catch-up of past days, so a newer sync can replace it.
+    @ObservationIgnored private var backfillTask: Task<Void, Never>?
+
     /// Weather manager
     var weatherManager: any WeatherProviding
 
@@ -189,6 +192,7 @@ class ContentViewModel {
             modelContext: modelContext,
             userInitiated: userInitiated
         )
+
         
         // Show toast if user-initiated
         if userInitiated {
@@ -209,6 +213,15 @@ class ContentViewModel {
                     message: ToastMessageFactory.noHealthKitData()
                 )
             }
+        }
+
+        // Days the app wasn't opened on never synced. Catch them up afterwards at low
+        // priority, after a short pause so launch and today's UI get the main thread first.
+        backfillTask?.cancel()
+        backfillTask = Task(priority: .background) { [healthKitViewModel] in
+            try? await Task.sleep(for: .seconds(userInitiated ? 0.5 : 3))
+            guard !Task.isCancelled else { return }
+            await healthKitViewModel.backfillRecentDays(for: goals, modelContext: modelContext, force: userInitiated)
         }
     }
 
