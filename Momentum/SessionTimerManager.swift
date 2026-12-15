@@ -73,7 +73,8 @@ public final class SessionTimerManager {
     
     #if canImport(ActivityKit)
     private var liveActivity: Activity<MomentumWidgetAttributes>?
-    private var liveActivityUpdateCounter: Int = 0
+    @ObservationIgnored
+    private var lastActivityState: MomentumWidgetAttributes.ContentState?
     #endif
     
     // MARK: - UserDefaults Keys for Timer Persistence
@@ -95,6 +96,7 @@ public final class SessionTimerManager {
         self.modelContext = modelContext
         setupUserDefaultsObservation()
         setupExternalChangeNotification()
+        intervalTimer.onStepChange = { [weak self] in self?.updateFromActiveSession() }
     }
     
     deinit {
@@ -132,6 +134,17 @@ public final class SessionTimerManager {
         }
         
         #if os(iOS)
+        // Next, previous and count buttons in the Live Activity
+        NotificationCenter.default.addObserver(
+            forName: IntervalStepRequest.notification, object: nil, queue: .main
+        ) { [weak self] notification in
+            guard let request = notification.object as? IntervalStepRequest else { return }
+            MainActor.assumeIsolated {
+                guard let self, self.activeSession?.id.uuidString == request.sessionID else { return }
+                self.intervalTimer.perform(request.action, shownIndex: request.stepIndex)
+            }
+        }
+
         // Observe toggle requests from Watch
         NotificationCenter.default.addObserver(
             forName: NSNotification.Name("ToggleTimerFromWatch"),
@@ -355,7 +368,12 @@ public final class SessionTimerManager {
         
         // Create historical session from accumulated time
         let endDate = Date()
-        let startDate = endDate.addingTimeInterval(-elapsedTime)
+        let worked = Self.worked(total: elapsedTime, in: session)
+        guard worked > 0 else {
+            defaults.removeObject(forKey: activeSessionElapsedTimeKey)
+            return
+        }
+        let startDate = endDate.addingTimeInterval(-worked)
         let historicalSession = HistoricalSession(
             title: sessionTitle,
             start: startDate,
@@ -419,12 +437,12 @@ public final class SessionTimerManager {
             id: session.id,
             startDate: startDate,
             elapsedTime: elapsedTime,
-            dailyTarget: session.targetUnit.isTimeBased ? session.unifiedTargetValue : 0
+            dailyTarget: session.targetUnit.isTimeBased ? Self.target(for: session) : 0
         ) {
             // Callback when target is reached
             self.onTargetReached(for: session)
         }
-        newActiveSession.unifiedTargetValue = session.unifiedTargetValue
+        newActiveSession.unifiedTargetValue = Self.target(for: session)
         newActiveSession.targetUnit = session.targetUnit
         if !session.targetUnit.isTimeBased {
             newActiveSession.metricValue = session.currentValue
@@ -451,6 +469,7 @@ public final class SessionTimerManager {
         startLiveActivity(for: session, activeSession: newActiveSession)
         #endif
         
+        scheduleGoalDoneNotification()
         AppLogger.sessionTimer.info("syncExternalSessionToApp: Session synced successfully")
     }
     
@@ -467,6 +486,10 @@ public final class SessionTimerManager {
         let pausedSessionID = defaults.string(forKey: "PausedSessionIDV1")
         let stoppedSessionID = defaults.string(forKey: "StoppedSessionIDV1")
         let currentSessionID = activeSession?.id.uuidString
+        #if canImport(ActivityKit)
+        // An intent may have changed the Live Activity itself.
+        lastActivityState = nil
+        #endif
         
         AppLogger.sessionTimer.debug("checkForExternalChanges: stored=\(storedSessionID ?? "nil"), paused=\(pausedSessionID ?? "nil"), stopped=\(stoppedSessionID ?? "nil"), current=\(currentSessionID ?? "nil")")
         
@@ -501,11 +524,18 @@ public final class SessionTimerManager {
         
         // Check if a paused session was resumed (storedSessionID matches and pausedSessionID is cleared)
         if let activeSession, activeSession.isPaused {
-            // If the session is marked as paused but storedSessionID now matches (resumed)
-            if storedSessionID == activeSession.id.uuidString {
+            // Resumed elsewhere: it's stored as active and no longer as paused.
+            // (A pause made in the app keeps the active ID too.)
+            if storedSessionID == activeSession.id.uuidString, pausedSessionID != storedSessionID {
                 AppLogger.sessionTimer.debug("SessionTimerManager: Session resumed")
+                let start = defaults.double(forKey: activeSessionStartDateKey)
+                activeSession.sync(elapsedTime: defaults.double(forKey: activeSessionElapsedTimeKey),
+                                   startDate: start > 0 ? Date(timeIntervalSince1970: start) : .now)
                 activeSession.isPaused = false
                 activeSession.startUITimer()
+                intervalTimer.resume()
+                scheduleGoalDoneNotification()
+                updateFromActiveSession()
                 
                 // Notify that external change occurred so UI can refresh
                 Task { @MainActor in
@@ -525,7 +555,13 @@ public final class SessionTimerManager {
                 if pausedSessionID == activeSession.id.uuidString {
                     AppLogger.sessionTimer.debug("   → Timer is paused (keeping session visible)")
                     activeSession.stopUITimer()
-                    activeSession.isPaused = true
+                    if !activeSession.isPaused {
+                        activeSession.sync(elapsedTime: defaults.double(forKey: activeSessionElapsedTimeKey), startDate: .now)
+                        activeSession.isPaused = true
+                    }
+                    intervalTimer.pause()
+                    updateFromActiveSession()
+                    V2Notifications.cancelGoalDone()
                     // Keep the session in activeSession so it remains visible in UI
                     // Don't end Live Activity - it's just paused
                     // The Live Activity will continue showing the paused state
@@ -533,6 +569,8 @@ public final class SessionTimerManager {
                     AppLogger.sessionTimer.debug("   → Stopping timer (was stopped externally)")
                     activeSession.stopUITimer()
                     self.activeSession = nil
+                    intervalTimer.stop()
+                    V2Notifications.cancelGoalDone()
                     // Live Activity already ended above if needed
                 }
             }
@@ -541,6 +579,7 @@ public final class SessionTimerManager {
                 AppLogger.sessionTimer.debug("   → Stopping timer (different session started externally)")
                 activeSession.stopUITimer()
                 self.activeSession = nil
+                intervalTimer.stop()
             }
             // New session started from widget (no current session, but stored session exists)
             else if activeSession == nil, let storedID = storedSessionID {
@@ -558,6 +597,13 @@ public final class SessionTimerManager {
     }
     
     // MARK: - Timer Control
+
+    /// What today asks for, as Today and the Live Activity show it. The session's own
+    /// cached target can be a seventh of a weekly amount.
+    private static func target(for session: GoalSession) -> Double {
+        guard V2Settings.isEnabled, session.targetUnit.isTimeBased else { return session.unifiedTargetValue }
+        return session.goal?.liveActivityTarget() ?? session.unifiedTargetValue
+    }
     
     /// Starts or stops the timer for a given session
     public func toggleTimer(for session: GoalSession, in day: Day) {
@@ -597,6 +643,11 @@ public final class SessionTimerManager {
         defaults.set(activeSession.startDate.timeIntervalSince1970, forKey: activeSessionStartDateKey)
         defaults.set(activeSession.originalStartDate.timeIntervalSince1970, forKey: activeSessionOriginalStartDateKey)
         defaults.synchronize()
+        V2Notifications.cancelGoalDone()
+        #if canImport(ActivityKit)
+        intervalTimer.pause()
+        updateFromActiveSession()
+        #endif
         
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
@@ -613,20 +664,24 @@ public final class SessionTimerManager {
         
         AppLogger.sessionTimer.debug("Resuming paused session")
         
-        // Clear paused flag
+        // Clear paused flag, counting from now so the pause itself isn't logged
+        activeSession.sync(elapsedTime: activeSession.elapsedTime, startDate: .now)
         activeSession.isPaused = false
         
         // Restart the UI timer
         activeSession.startUITimer()
         
-        // Update UserDefaults to mark as active
-        guard let defaults = sharedDefaults else { return }
-        defaults.set(activeSession.id.uuidString, forKey: activeSessionIDKey)
-        defaults.removeObject(forKey: "PausedSessionIDV1")
-        defaults.synchronize()
-        
-        #if canImport(WidgetKit)
-        WidgetCenter.shared.reloadAllTimelines()
+        saveTimerState()
+        scheduleGoalDoneNotification()
+        #if canImport(ActivityKit)
+        intervalTimer.resume()
+        // Gone after an app update, for one; a fresh one takes its place.
+        let id = activeSession.id
+        if liveActivity == nil,
+           let session = try? modelContext.fetch(FetchDescriptor<GoalSession>(predicate: #Predicate { $0.id == id })).first {
+            startLiveActivity(for: session, activeSession: activeSession)
+        }
+        updateFromActiveSession()
         #endif
         
         #if os(iOS)
@@ -657,6 +712,8 @@ public final class SessionTimerManager {
         // Stop any existing timer
         if let existingSession = activeSession {
             existingSession.stopUITimer()
+            // The last goal's routine doesn't carry over.
+            if existingSession.id != session.id { intervalTimer.stop() }
         }
         
         // If this session was marked as complete, unmark it
@@ -670,12 +727,12 @@ public final class SessionTimerManager {
             id: session.id,
             startDate: .now,
             elapsedTime: session.elapsedTime,
-            dailyTarget: session.targetUnit.isTimeBased ? session.unifiedTargetValue : 0
+            dailyTarget: session.targetUnit.isTimeBased ? Self.target(for: session) : 0
         ) {
             // Callback when target is reached
             self.onTargetReached(for: session)
         }
-        newActiveSession.unifiedTargetValue = session.unifiedTargetValue
+        newActiveSession.unifiedTargetValue = Self.target(for: session)
         newActiveSession.targetUnit = session.targetUnit
         if !session.targetUnit.isTimeBased {
             newActiveSession.metricValue = session.currentValue
@@ -693,6 +750,7 @@ public final class SessionTimerManager {
         
         // Start Live Activity
         startLiveActivity(for: session, activeSession: newActiveSession)
+        scheduleGoalDoneNotification()
         
         // Send start notification if enabled
         if session.goal?.scheduleNotificationsEnabled == true, let goal = session.goal {
@@ -709,12 +767,19 @@ public final class SessionTimerManager {
         #endif
     }
     
+    /// The timer counts on from what today already had; this is the part it added.
+    private static func worked(total: TimeInterval, in session: GoalSession) -> TimeInterval {
+        max(0, total - session.elapsedTime)
+    }
+
     /// Stops the timer and creates a historical session
     public func stopTimer(for session: GoalSession, in day: Day) {
         guard let activeSession, activeSession.id == session.id else { return }
         
-        let startDate = activeSession.originalStartDate
+        // Only the time worked: pauses are left out, and "add time" is included.
         let endDate = Date.now
+        let total = activeSession.elapsedTime + (activeSession.isPaused ? 0 : endDate.timeIntervalSince(activeSession.startDate))
+        let startDate = endDate.addingTimeInterval(-Self.worked(total: total, in: session))
         
         // Save the session to create a historical entry
         let historicalSession = goalStore.save(
@@ -753,6 +818,7 @@ public final class SessionTimerManager {
         // Stop and clear the active session
         activeSession.stopUITimer()
         self.activeSession = nil
+        intervalTimer.stop()
         saveTimerState()
         
         // End Live Activity
@@ -788,6 +854,7 @@ public final class SessionTimerManager {
         if let activeSession {
             activeSession.stopUITimer()
             self.activeSession = nil
+            intervalTimer.stop()
             saveTimerState()
             endLiveActivity()
         }
@@ -807,7 +874,10 @@ public final class SessionTimerManager {
             defaults.set(activeSession.startDate.timeIntervalSince1970, forKey: activeSessionStartDateKey)
             defaults.set(activeSession.originalStartDate.timeIntervalSince1970, forKey: activeSessionOriginalStartDateKey)
             defaults.set(activeSession.elapsedTime, forKey: activeSessionElapsedTimeKey)
+            if !activeSession.isPaused { defaults.removeObject(forKey: "PausedSessionIDV1") }
         } else {
+            V2Notifications.cancelGoalDone()
+            defaults.removeObject(forKey: "PausedSessionIDV1")
             defaults.removeObject(forKey: activeSessionStartDateKey)
             defaults.removeObject(forKey: activeSessionOriginalStartDateKey)
             defaults.removeObject(forKey: activeSessionIDKey)
@@ -843,8 +913,11 @@ public final class SessionTimerManager {
             }
         }
         
+        // A session paused from the Live Activity is stored only as paused.
+        let pausedID = sharedDefaults?.string(forKey: "PausedSessionIDV1")
         guard let defaults = sharedDefaults,
-              let idString = defaults.string(forKey: activeSessionIDKey),
+              let idString = defaults.string(forKey: activeSessionIDKey)
+                ?? (defaults.object(forKey: activeSessionElapsedTimeKey) == nil ? nil : pausedID),
               let uuid = UUID(uuidString: idString) else {
             return
         }
@@ -868,21 +941,26 @@ public final class SessionTimerManager {
             id: uuid,
             startDate: startDate,
             elapsedTime: elapsed,
-            dailyTarget: session.targetUnit.isTimeBased ? session.unifiedTargetValue : 0,
+            dailyTarget: session.targetUnit.isTimeBased ? Self.target(for: session) : 0,
             originalStartDate: originalStartDate
         ) {
             self.onTargetReached(for: session)
         }
-        restoredSession.unifiedTargetValue = session.unifiedTargetValue
+        restoredSession.unifiedTargetValue = Self.target(for: session)
         restoredSession.targetUnit = session.targetUnit
         if !session.targetUnit.isTimeBased {
             restoredSession.metricValue = session.currentValue
         }
         
+        restoredSession.isPaused = pausedID == idString
         activeSession = restoredSession
+        #if canImport(ActivityKit)
+        // Pick the Live Activity back up, so pausing and stopping here still reach it.
+        liveActivity = liveActivity ?? Activity<MomentumWidgetAttributes>.activities.first { $0.attributes.sessionID == idString }
+        #endif
         
         // Sync GoalSession.currentValue with the dynamic elapsed time
-        let dynamicElapsed = elapsed + Date.now.timeIntervalSince(startDate)
+        let dynamicElapsed = restoredSession.isPaused ? elapsed : elapsed + Date.now.timeIntervalSince(startDate)
         if session.targetUnit.isTimeBased {
             session.currentValue = dynamicElapsed
         }
@@ -892,7 +970,27 @@ public final class SessionTimerManager {
             self?.updateFromActiveSession()
         }
         
-        restoredSession.startUITimer()
+        if !restoredSession.isPaused { restoredSession.startUITimer() }
+    }
+    
+    /// "Guitar is done for today", at the moment the running session reaches today's
+    /// amount. Scheduled ahead, since the app is usually suspended by then.
+    private func scheduleGoalDoneNotification() {
+        guard let activeSession, !activeSession.isPaused else { return V2Notifications.cancelGoalDone() }
+        let id = activeSession.id
+        guard let session = try? modelContext.fetch(FetchDescriptor<GoalSession>(predicate: #Predicate { $0.id == id })).first,
+              let goal = session.goal, goal.targetUnit.isTimeBased else { return V2Notifications.cancelGoalDone() }
+        let target = goal.liveActivityTarget() ?? session.unifiedTargetValue
+        let elapsed = activeSession.elapsedTime + Date.now.timeIntervalSince(activeSession.startDate)
+        V2Notifications.scheduleGoalDone(goalID: goal.id, title: session.title, target: target, remaining: target - elapsed)
+    }
+    
+    /// Moves the running session's start (Now playing's +5 min).
+    public func adjustStartTime(by offset: TimeInterval) {
+        guard let activeSession else { return }
+        activeSession.adjustStartTime(by: offset)
+        saveTimerState()
+        scheduleGoalDoneNotification()
     }
     
     // MARK: - Session Actions
@@ -934,7 +1032,9 @@ public final class SessionTimerManager {
         #endif
         
         // Send completion notification if enabled
-        if session.goal?.completionNotificationsEnabled == true, let goal = session.goal {
+        // (v2 schedules its own ahead of time; see scheduleGoalDoneNotification.)
+        if session.goal?.completionNotificationsEnabled == true, let goal = session.goal,
+           !(V2Settings.isEnabled && V2Notifications.goalDoneEnabled) {
             Task { @MainActor in
                 let notificationManager = GoalNotificationManager()
                 await notificationManager.sendCompletionNotification(
@@ -969,7 +1069,9 @@ public final class SessionTimerManager {
             dailyTarget: session.goal?.liveActivityTarget() ?? session.unifiedTargetValue,
             themeLight: (theme.lightColors.first ?? .gray).toHex(),
             themeDark: (theme.darkColors.last ?? .gray).toHex(),
-            themeNeon: (theme.darkColors.first ?? .gray).toHex()
+            themeNeon: (theme.darkColors.first ?? .gray).toHex(),
+            glowTheme: session.goal?.glowTheme.rawValue,
+            symbol: session.goal?.glowSymbol
         )
         
         let contentState = MomentumWidgetAttributes.ContentState(
@@ -985,32 +1087,19 @@ public final class SessionTimerManager {
                 pushType: nil
             )
             AppLogger.sessionTimer.info("Live Activity started: \(session.title)")
-            
-            // Set up observation of ActiveSessionDetails timer
-            setupLiveActivityObservation()
+            updateFromActiveSession()
         } catch {
             AppLogger.sessionTimer.error("Failed to start Live Activity: \(error)")
         }
     }
     
-    private func setupLiveActivityObservation() {
-        // Reset update counter
-        liveActivityUpdateCounter = 0
-        
-        // The ActiveSessionDetails timer already fires every second
-        // We'll update Live Activity every 5 ticks (5 seconds)
-        // This happens automatically through observation in updateFromActiveSession()
-    }
-    
     /// Call this method from the ActiveSessionDetails timer callback
     public func updateFromActiveSession() {
-        guard let activeSession = activeSession else { 
-            AppLogger.sessionTimer.warning("updateFromActiveSession called but no active session")
-            return 
-        }
+        guard let activeSession else { return }
         
         // Calculate the true elapsed time: initial elapsed + time since timer started
-        let dynamicElapsed = activeSession.elapsedTime + Date.now.timeIntervalSince(activeSession.startDate)
+        let dynamicElapsed = activeSession.elapsedTime
+            + (activeSession.isPaused ? 0 : Date.now.timeIntervalSince(activeSession.startDate))
         
         // Sync GoalSession.currentValue so UI that reads session.progress stays accurate
         if let session = goalStore.sessions.first(where: { $0.id == activeSession.id }) {
@@ -1023,45 +1112,43 @@ public final class SessionTimerManager {
         }
         
         #if canImport(ActivityKit)
-        // Update Live Activity with the dynamic elapsed time
-        updateLiveActivity(
-            elapsedTime: dynamicElapsed,
-            startDate: Date.now,
-            isActive: true,
-            intervalName: currentIntervalName
-        )
+        updateLiveActivity(for: activeSession)
         #endif
     }
     
-    private func updateLiveActivity(elapsedTime: TimeInterval, startDate: Date, isActive: Bool, intervalName: String? = nil) {
+    /// Sends the Live Activity what it shows, only when that changed: it draws the
+    /// running clocks itself from the dates.
+    private func updateLiveActivity(for session: ActiveSessionDetails) {
         guard let activity = liveActivity else { return }
-        
-        Task {
-            let contentState = MomentumWidgetAttributes.ContentState(
-                elapsedTime: elapsedTime,
-                startDate: startDate,
-                isActive: isActive,
-                currentIntervalName: intervalName
-            )
-            
-            // Set staleDate to 1 second in the future to encourage frequent updates
-            let staleDate = Date.now.addingTimeInterval(1)
-            await activity.update(.init(state: contentState, staleDate: staleDate))
-        }
+        let steps = intervalTimer.liveActivitySteps
+        let state = MomentumWidgetAttributes.ContentState(
+            elapsedTime: session.elapsedTime,
+            startDate: session.startDate,
+            isActive: !session.isPaused,
+            currentIntervalName: currentIntervalName,
+            step: steps?.current,
+            nextStep: steps?.next
+        )
+        guard state != lastActivityState else { return }
+        lastActivityState = state
+        // When the step runs out the system redraws once, which shows the next one
+        // even if the app is suspended.
+        let stale = session.isPaused ? nil : steps?.current.endsAt
+        Task { await activity.update(.init(state: state, staleDate: stale)) }
     }
     
     private func endLiveActivity() {
         guard let activity = liveActivity else { return }
         
-        // Reset update counter
-        liveActivityUpdateCounter = 0
+        lastActivityState = nil
+        // Cleared right away: a new activity may be requested before the old one has ended.
+        liveActivity = nil
         
         Task {
             await activity.end(
                 .init(state: activity.content.state, staleDate: nil),
                 dismissalPolicy: .immediate
             )
-            liveActivity = nil
             AppLogger.sessionTimer.info("Live Activity ended")
         }
     }

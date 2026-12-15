@@ -1,5 +1,6 @@
 import Foundation
 import Observation
+import MomentumKit
 
 private let appGroupID = "group.com.moosa.momentum.ios"
 private let focusTagsKey = "focusFilterActiveTags"
@@ -24,6 +25,25 @@ final class FocusFilterStore {
 
     var isFocusFilterActive: Bool {
         !activeFocusTagTitles.isEmpty
+    }
+
+    // MARK: Which Focus is on (moments)
+
+    /// The Focus that's on now, as chosen in its Momentum filter. nil when none is
+    /// on or its filter doesn't say.
+    var activeFocus: MomentFocus? {
+        get { defaults?.string(forKey: "focusFilterActiveFocus").flatMap(MomentFocus.init(rawValue:)) }
+        set {
+            defaults?.set(newValue?.rawValue, forKey: "focusFilterActiveFocus")
+            guard let newValue, !connectedFocuses.contains(newValue) else { return }
+            defaults?.set((connectedFocuses + [newValue]).map(\.rawValue), forKey: "focusFilterConnected")
+        }
+    }
+
+    /// Focuses that have told Momentum about themselves at least once. iOS has no way
+    /// to list the user's Focus modes, so this is how the app learns of them.
+    var connectedFocuses: [MomentFocus] {
+        (defaults?.stringArray(forKey: "focusFilterConnected") ?? []).compactMap(MomentFocus.init(rawValue:))
     }
 
     private let defaults: UserDefaults?

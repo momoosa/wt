@@ -56,14 +56,8 @@ extension ContentView {
               let activeSession = timerManager.activeSession,
               activeSession.id == session.id else { return }
         
-        // Adjust start time using the ActiveSessionDetails method
-        activeSession.adjustStartTime(by: adjustment)
-        
-        // Save to UserDefaults
-        if let defaults = UserDefaults(suiteName: "group.com.moosa.momentum.ios") {
-            defaults.set(activeSession.startDate.timeIntervalSince1970, forKey: "ActiveSessionStartDateV1")
-            defaults.synchronize()
-        }
+        // Moves the start, saves it, and reschedules the "done" notification
+        timerManager.adjustStartTime(by: adjustment)
         
         let minutes = Int(abs(adjustment) / 60)
         let direction = adjustment > 0 ? "earlier" : "later"
@@ -108,8 +102,9 @@ extension ContentView {
               activeSession.id == session.id,
               let goal = session.goal else { return nil }
         
-        // Calculate this session's duration
-        let thisSessionDuration = activeSession.elapsedTime + Date().timeIntervalSince(activeSession.startDate)
+        // The timer counts on from what today already had; this session is the rest.
+        let total = activeSession.elapsedTime + (activeSession.isPaused ? 0 : Date().timeIntervalSince(activeSession.startDate))
+        let thisSessionDuration = max(0, total - session.elapsedTime)
         
         // Check if target is met (already met or will be met after this session)
         let target = session.effectiveTargetValue
@@ -119,8 +114,7 @@ extension ContentView {
         if session.hasMetDailyTarget {
             willBeMet = true
         } else if session.targetUnit.isTimeBased {
-            let totalAfterStop = (session.currentValue > 0 ? session.currentValue : session.elapsedTime) + thisSessionDuration
-            willBeMet = totalAfterStop >= target
+            willBeMet = total >= target
         } else {
             willBeMet = session.currentValue >= target
         }

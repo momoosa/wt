@@ -417,7 +417,66 @@ struct GoalsTabV2: View {
                     .overlay(RoundedRectangle(cornerRadius: 16).strokeBorder(Glow.inkDim, style: StrokeStyle(lineWidth: 1.5, dash: [5])))
             }
             .buttonStyle(.plain)
+
+            FocusImportCard(moments: store.moments) { editing = $0 }
         }
+    }
+}
+
+/// Makes a moment from a Focus mode. iOS doesn't let apps list Focus modes or see which
+/// one is on; each Focus has to be given Momentum's filter once, so the card says how.
+private struct FocusImportCard: View {
+    let moments: [Moment]
+    var onImport: (Moment) -> Void
+
+    private var available: [MomentFocus] {
+        MomentFocus.allCases.filter { focus in
+            !moments.contains { $0.conditions.contains { condition in
+                switch condition {
+                case .focus(let f): f == focus
+                case .focuses(let fs): fs.contains(focus)
+                default: false
+                }
+            } }
+        }
+    }
+
+    var body: some View {
+        let connected = FocusFilterStore.shared.connectedFocuses
+        VStack(alignment: .leading, spacing: 10) {
+            Text("FROM YOUR FOCUS MODES").font(Glow.label(9.5)).tracking(1.3).foregroundStyle(Glow.inkSoft)
+            if !available.isEmpty {
+                FlowLayoutV2(spacing: 6) {
+                    ForEach(available, id: \.self) { focus in
+                        Button { onImport(Self.moment(for: focus)) } label: {
+                            GlowChip(text: focus.displayName, systemImage: "plus", background: Glow.paper)
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("New moment for \(focus.displayName) Focus")
+                    }
+                }
+            }
+            Text("To let Momentum know when a Focus is on, open iOS Settings → Focus, choose one, then Add Filter → Momentum.")
+                .font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
+            if !connected.isEmpty {
+                Label("Connected: \(connected.map(\.displayName).joined(separator: ", "))", systemImage: "checkmark")
+                    .font(Glow.body(12, weight: .bold)).foregroundStyle(Glow.good)
+            }
+        }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glowCard()
+    }
+
+    static func moment(for focus: MomentFocus) -> Moment {
+        let themes: Set<MomentTheme> = switch focus {
+        case .work: [.focus]
+        case .fitness: [.move]
+        case .reading: [.learn]
+        case .personal: [.create, .side]
+        case .sleep: [.meditate]
+        }
+        return Moment(name: "\(focus.displayName) Focus", conditions: [.focus(focus)], includedThemes: themes)
     }
 }
 

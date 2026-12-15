@@ -108,6 +108,7 @@ struct MomentEditorView: View {
                 }
             }
         }
+        .glowForm()
         .navigationTitle(moment.name.isEmpty ? "New moment" : moment.name)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

@@ -18,7 +18,7 @@ struct MiniPlayerView: View {
     var currentIntervalName: String?
     var intervalTimeElapsed: TimeInterval?
     
-    @Environment(\.colorScheme) private var colorScheme
+    private var theme: GlowTheme { session.glowTheme }
     
     var body: some View {
         Button(action: onTapped) {
@@ -27,19 +27,20 @@ struct MiniPlayerView: View {
                     progress: details.progress,
                     lineWidth: 3,
                     size: 34,
-                    foregroundColor: session.theme.color(for: colorScheme),
-                    backgroundColor: session.theme.color(for: colorScheme).opacity(0.2),
+                    foregroundColor: theme.accent,
+                    backgroundColor: theme.tint,
                     animateOnAppear: false
                 )
                 .overlay {
-                    Image(systemName: session.goal?.iconName ?? "target")
+                    Image(systemName: session.goal?.glowSymbol ?? theme.symbol)
                         .font(.system(size: 12, weight: .semibold))
-                        .foregroundStyle(session.theme.color(for: colorScheme))
+                        .foregroundStyle(theme.accent)
                 }
                 
                 VStack(alignment: .leading, spacing: 1) {
                     Text(session.title)
-                        .font(.subheadline.weight(.medium))
+                        .font(Glow.body(14.5, weight: .heavy))
+                        .foregroundStyle(Glow.ink)
                         .lineLimit(1)
                     
                     if let intervalName = currentIntervalName {
@@ -52,13 +53,13 @@ struct MiniPlayerView: View {
                                     .contentTransition(.numericText())
                             }
                         }
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+                        .font(Glow.body(12, weight: .semibold))
+                        .foregroundStyle(Glow.inkSoft)
                         .lineLimit(1)
                     } else {
                         Text("\(details.currentValue.formatted(style: .hmmss)) · \(Int(details.progress * 100))% of \(details.dailyTarget.formatted(style: .hourMinute))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
+                            .font(Glow.body(12, weight: .semibold))
+                            .foregroundStyle(Glow.inkSoft)
                             .contentTransition(.numericText())
                     }
                 }
@@ -70,23 +71,25 @@ struct MiniPlayerView: View {
                     Button(action: { onPauseTapped?() }) {
                         Image(systemName: details.isPaused ? "play.fill" : "pause.fill")
                             .font(.system(size: 12, weight: .bold))
-                            .foregroundStyle(session.theme.foregroundColor(for: colorScheme))
+                            .foregroundStyle(theme.ink)
                             .frame(width: 32, height: 32)
-                            .background(session.theme.color(for: colorScheme), in: Circle())
+                            .background(theme.gradient, in: Circle())
                     }
                     .buttonStyle(.plain)
+                    .accessibilityLabel(details.isPaused ? "Resume" : "Pause")
                     
                     // Stop button
                     Button(action: onStopTapped) {
                         Image(systemName: "stop.fill")
                             .font(.system(size: 10, weight: .bold))
-                            .foregroundStyle(session.theme.color(for: colorScheme))
+                            .foregroundStyle(theme.accent)
                             .frame(width: 32, height: 32)
-                            .background(session.theme.color(for: colorScheme).opacity(0.2), in: Circle())
+                            .background(theme.tint, in: Circle())
                     }
                     .buttonStyle(.plain)
                 }
             }
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .padding(.horizontal, 8)

@@ -49,7 +49,7 @@ struct MeV2View: View {
                 .glowCard()
 
                 VStack(spacing: 0) {
-                    link("Notifications", "bell.badge", V2Settings.budget.displayName) { NotificationSettingsV2View() }
+                    link("Notifications", "bell.badge", V2Settings.budget.displayName) { NotificationSettingsV2View(goals: goals) }
                     Divider().padding(.leading, 56)
                     link("Paired apps", "key.fill",
                          paired.pairedThemes.isEmpty ? "Off" : paired.pairedThemes.map(\.displayName).joined(separator: ", ")) {
@@ -151,9 +151,23 @@ struct MeV2View: View {
 struct NotificationSettingsV2View: View {
     @State private var budget = V2Settings.budget
     @State private var recap = V2Settings.recapMode
+    @State private var overview = V2Notifications.overviewEnabled
+    @State private var overviewTime = V2Notifications.overviewDate
+    @State private var goalDone = V2Notifications.goalDoneEnabled
+    let goals: [Goal]
 
     var body: some View {
         Form {
+            Section {
+                Toggle("Daily overview", isOn: $overview)
+                if overview {
+                    DatePicker("Time", selection: $overviewTime, displayedComponents: .hourAndMinute)
+                }
+                Toggle("Goal done", isOn: $goalDone)
+            } footer: {
+                Text("The overview lists the day's goals each morning. Goal done tells you when a running session reaches today's amount, even with the phone locked. Neither counts as a nudge.")
+            }
+
             Section {
                 Picker("Daily nudges", selection: $budget) {
                     ForEach(NotificationBudget.allCases, id: \.self) { Text($0.displayName).tag($0) }
@@ -183,8 +197,28 @@ struct NotificationSettingsV2View: View {
                 }
             }
         }
+        .glowForm()
         .navigationTitle("Notifications")
         .onChange(of: budget) { _, v in V2Settings.budget = v }
         .onChange(of: recap) { _, v in V2Settings.recapMode = v }
+        .onChange(of: overview) { _, v in
+            V2Notifications.overviewEnabled = v
+            updateOverview(askFirst: v)
+        }
+        .onChange(of: overviewTime) { _, v in
+            V2Notifications.overviewDate = v
+            updateOverview(askFirst: false)
+        }
+        .onChange(of: goalDone) { _, v in
+            V2Notifications.goalDoneEnabled = v
+            if v { Task { await V2Notifications.requestPermission() } } else { V2Notifications.cancelGoalDone() }
+        }
+    }
+
+    private func updateOverview(askFirst: Bool) {
+        Task {
+            if askFirst { await V2Notifications.requestPermission() }
+            V2Notifications.scheduleOverview(goals: goals)
+        }
     }
 }

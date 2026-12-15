@@ -235,6 +235,7 @@ struct WindDownView: View {
                 }
             }
         }
+        .glowForm()
         .navigationTitle("Wind down")
         .familyActivityPicker(isPresented: $pickingApps, selection: $draft)
         .onChange(of: pickingApps) { _, open in

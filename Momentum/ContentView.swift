@@ -284,6 +284,8 @@ struct ContentView: View {
         }
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if newPhase == .active { v2BecameActive() }
+            // Leaving: tomorrow's overview reflects whatever changed while the app was open.
+            if newPhase == .background { v2ScheduleOverview() }
             if newPhase == .active && oldPhase != .active {
                 syncHealthKitData()
                 // Returning to the app on a new day surfaces the plan-ahead once.
@@ -418,6 +420,10 @@ struct ContentView: View {
             navigation.selectedTab = .search
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("OpenNewGoal"))) { _ in
+            if useV2Design {
+                v2.goalEditor = GoalEditorV2Request(goal: nil)
+                return
+            }
             goalEditorSourceID = "info"
             goalEditorViewModel = GoalEditorViewModel()
         }
@@ -941,9 +947,7 @@ struct ContentView: View {
         }
         .presentationSizing(.form.fitted(horizontal: false, vertical: true))
         .presentationDragIndicator(.visible)
-        .presentationCornerRadius(20)
-        .presentationBackground(.thinMaterial)
-
+        .presentationBackground(Glow.paper)
     }
     
     private var allGoalsSheet: some View {
@@ -996,10 +1000,15 @@ struct ContentView: View {
         )
     }
     
+    @ViewBuilder
     private func manualLogSheet(for session: GoalSession) -> some View {
-        ManualLogSheet(session: session, day: day)
-            .presentationDetents([.medium])
-            .presentationDragIndicator(.visible)
+        if useV2Design, let goal = session.goal {
+            EntryEditorV2(adding: session, goal: goal, day: day)
+        } else {
+            ManualLogSheet(session: session, day: day)
+                .presentationDetents([.medium])
+                .presentationDragIndicator(.visible)
+        }
     }
     
     // MARK: - Computed Properties

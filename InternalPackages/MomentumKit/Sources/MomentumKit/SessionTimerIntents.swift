@@ -22,12 +22,56 @@ public struct MomentumWidgetAttributes: ActivityAttributes {
         public var startDate: Date
         public var isActive: Bool
         public var currentIntervalName: String?
+        /// The routine's current step, and the one after it (shown once the current
+        /// one runs out while the app is suspended).
+        public var step: Step?
+        public var nextStep: Step?
         
-        public init(elapsedTime: TimeInterval, startDate: Date, isActive: Bool, currentIntervalName: String? = nil) {
+        public init(elapsedTime: TimeInterval, startDate: Date, isActive: Bool, currentIntervalName: String? = nil,
+                    step: Step? = nil, nextStep: Step? = nil) {
+            self.step = step
+            self.nextStep = nextStep
             self.elapsedTime = elapsedTime
             self.startDate = startDate
             self.isActive = isActive
             self.currentIntervalName = currentIntervalName
+        }
+    }
+
+    /// One step of an interval routine. Running steps carry dates, so the system can
+    /// draw the countdown without the app.
+    public struct Step: Codable, Hashable, Sendable {
+        public var name: String
+        public var index: Int
+        public var total: Int
+        /// The short break before this step.
+        public var isBreak: Bool
+        public var startsAt: Date?
+        public var endsAt: Date?
+        public var duration: TimeInterval
+        /// For when it isn't running.
+        public var remaining: TimeInterval
+        public var isCounter: Bool
+        public var countDone: Int
+        /// nil when the target isn't a number ("max").
+        public var countTotal: Int?
+        public var countUnit: String
+
+        public init(name: String, index: Int, total: Int, isBreak: Bool = false, startsAt: Date? = nil, endsAt: Date? = nil,
+                    duration: TimeInterval = 0, remaining: TimeInterval = 0, isCounter: Bool = false,
+                    countDone: Int = 0, countTotal: Int? = nil, countUnit: String = "reps") {
+            self.name = name
+            self.index = index
+            self.total = total
+            self.isBreak = isBreak
+            self.startsAt = startsAt
+            self.endsAt = endsAt
+            self.duration = duration
+            self.remaining = remaining
+            self.isCounter = isCounter
+            self.countDone = countDone
+            self.countTotal = countTotal
+            self.countUnit = countUnit
         }
     }
 
@@ -39,8 +83,13 @@ public struct MomentumWidgetAttributes: ActivityAttributes {
     public var themeLight: String  // Store as hex string
     public var themeDark: String   // Store as hex string
     public var themeNeon: String   // Store as hex string
+    /// v2 look: `GlowTheme` raw value and the goal's SF Symbol.
+    public var glowTheme: String?
+    public var symbol: String?
     
-    public init(sessionID: String, dayID: String, goalTitle: String, dailyTarget: TimeInterval, themeLight: String, themeDark: String, themeNeon: String) {
+    public init(sessionID: String, dayID: String, goalTitle: String, dailyTarget: TimeInterval, themeLight: String, themeDark: String, themeNeon: String, glowTheme: String? = nil, symbol: String? = nil) {
+        self.glowTheme = glowTheme
+        self.symbol = symbol
         self.sessionID = sessionID
         self.dayID = dayID
         self.goalTitle = goalTitle
@@ -89,8 +138,9 @@ public struct ToggleTimerIntent: AppIntent {
         
         let currentActiveSessionID = defaults.string(forKey: activeSessionIDKey)
         let pausedSessionID = defaults.string(forKey: pausedSessionIDKey)
-        let isCurrentlyActive = currentActiveSessionID == sessionID
         let isCurrentlyPaused = pausedSessionID == sessionID
+        // A pause made in the app keeps the active ID, so paused wins.
+        let isCurrentlyActive = currentActiveSessionID == sessionID && !isCurrentlyPaused
         
         print("📊 Intent: Current active session: \(currentActiveSessionID ?? "none"), paused: \(pausedSessionID ?? "none"), target: \(sessionID)")
         
@@ -308,8 +358,9 @@ public struct PauseResumeTimerIntent: LiveActivityIntent {
         
         let currentActiveSessionID = defaults.string(forKey: activeSessionIDKey)
         let pausedSessionID = defaults.string(forKey: pausedSessionIDKey)
-        let isCurrentlyActive = currentActiveSessionID == sessionID
         let isCurrentlyPaused = pausedSessionID == sessionID
+        // A pause made in the app keeps the active ID, so paused wins.
+        let isCurrentlyActive = currentActiveSessionID == sessionID && !isCurrentlyPaused
         
         if isCurrentlyActive {
             // Pause the timer
@@ -363,6 +414,9 @@ public struct PauseResumeTimerIntent: LiveActivityIntent {
         } else {
             print("⚠️ Intent: Session is neither active nor paused")
         }
+        
+        // Runs in the app's process: let the timer catch up now, not on the next open.
+        NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
         
         // Reload widgets
         try? await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
@@ -425,8 +479,9 @@ public struct PauseResumeTimerIntent: AppIntent {
         
         let currentActiveSessionID = defaults.string(forKey: activeSessionIDKey)
         let pausedSessionID = defaults.string(forKey: pausedSessionIDKey)
-        let isCurrentlyActive = currentActiveSessionID == sessionID
         let isCurrentlyPaused = pausedSessionID == sessionID
+        // A pause made in the app keeps the active ID, so paused wins.
+        let isCurrentlyActive = currentActiveSessionID == sessionID && !isCurrentlyPaused
         
         if isCurrentlyActive {
             // Pause the timer
@@ -477,6 +532,53 @@ public struct PauseResumeTimerIntent: AppIntent {
         WidgetCenter.shared.reloadAllTimelines()
         #endif
         
+        return .result()
+    }
+}
+#endif
+
+// MARK: - Interval steps
+
+#if os(iOS)
+public enum IntervalStepAction: String, Sendable {
+    case previous, next, count
+}
+
+/// What a Live Activity button asked for; the app's interval timer carries it out.
+public struct IntervalStepRequest: Sendable {
+    public static let notification = NSNotification.Name("IntervalStepRequested")
+    public let sessionID: String
+    /// The step the button was showing, which the app may already be past.
+    public let stepIndex: Int
+    public let action: IntervalStepAction
+}
+
+/// Moves a routine along, or counts a rep, from the Live Activity. Runs in the app's process.
+public struct IntervalStepIntent: LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Change Interval"
+    public static let description = IntentDescription("Go to the next or previous interval, or count a rep")
+    public static let isDiscoverable = false
+
+    @Parameter(title: "Session ID") public var sessionID: String
+    @Parameter(title: "Step") public var stepIndex: Int
+    @Parameter(title: "Action") public var action: String
+
+    public init() {}
+
+    public init(sessionID: String, stepIndex: Int, action: IntervalStepAction) {
+        self.sessionID = sessionID
+        self.stepIndex = stepIndex
+        self.action = action.rawValue
+    }
+
+    @MainActor
+    public func perform() async throws -> some IntentResult {
+        if let action = IntervalStepAction(rawValue: action) {
+            NotificationCenter.default.post(name: IntervalStepRequest.notification,
+                                            object: IntervalStepRequest(sessionID: sessionID, stepIndex: stepIndex, action: action))
+            // Leaves time for the Live Activity update before the app is suspended again.
+            try? await Task.sleep(for: .milliseconds(300))
+        }
         return .result()
     }
 }
@@ -541,6 +643,7 @@ extension ToggleTimerIntent {
         
         // Create activity attributes
         let theme = session.goal?.resolvedTheme ?? ThemeStore.defaultPreset
+        let style = session.goal.flatMap { WidgetTodaySnapshot.load()?.styles[$0.id.uuidString] }
         
         let attributes = MomentumWidgetAttributes(
             sessionID: sessionID,
@@ -551,7 +654,9 @@ extension ToggleTimerIntent {
                 .dictionary(forKey: "LiveActivityTargetsV1")?[sessionID] as? Double) ?? session.unifiedTargetValue,
             themeLight: "#\((theme.lightColors.first ?? .gray).toHex() ?? "007AFF")",
             themeDark: "#\((theme.darkColors.last ?? .gray).toHex() ?? "0051D5")",
-            themeNeon: "#\((theme.darkColors.first ?? .gray).toHex() ?? "00D4FF")"
+            themeNeon: "#\((theme.darkColors.first ?? .gray).toHex() ?? "00D4FF")",
+            glowTheme: style?.theme,
+            symbol: style?.symbol
         )
         
         let contentState = MomentumWidgetAttributes.ContentState(

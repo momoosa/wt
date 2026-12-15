@@ -76,7 +76,7 @@ struct GoalHistoryCardV2: View {
         .padding(16)
         .glowCard(radius: 18)
         .sheet(item: $editing) { session in
-            HistoricalSessionEditorView(session: session)
+            EntryEditorV2(editing: session, goal: goal)
         }
         .confirmationDialog("Delete this entry?", isPresented: Binding(get: { toDelete != nil }, set: { if !$0 { toDelete = nil } }),
                             titleVisibility: .visible, presenting: toDelete) { entry in

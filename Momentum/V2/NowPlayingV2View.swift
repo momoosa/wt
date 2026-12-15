@@ -6,6 +6,8 @@
 //  • Single block: 280 pt ring with last week's ghost arc, big elapsed, controls.
 //  • Intervals: opens on the ring, then the ring shrinks into a 64 pt header
 //    circle and the setlist takes over. One ring view interpolates — no swap.
+//  • Landscape: ring and controls on the left, setlist on the right; without
+//    intervals, a ring as tall as the screen allows beside the title and controls.
 //
 //  Drop-in replacement for NowPlayingView: same inputs.
 //
@@ -29,6 +31,9 @@ struct NowPlayingV2View: View {
     /// Swipe down to minimise.
     @State private var dragOffset: CGFloat = 0
     @State private var showChecklist = false
+    /// The screen's safe area; wider than tall means the side-by-side layout.
+    @State private var size: CGSize = .zero
+    private var isWide: Bool { size.width > size.height && size.width > 500 }
     @Query private var allGoals: [Goal]
 
     /// Goals offered by "while I'm doing {this goal}" moments (README §19.7) —
@@ -57,11 +62,16 @@ struct NowPlayingV2View: View {
     }
 
     var body: some View {
+        // A GeometryReader keeps to the screen even if its content doesn't fit.
+        GeometryReader { geo in
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let elapsed = elapsedTime(at: context.date)
             ZStack {
                 theme.gradient.ignoresSafeArea()
 
+                if isWide {
+                    wideLayout(elapsed: elapsed)
+                } else {
                 VStack(spacing: 0) {
                     topBar
                     if showList && hasIntervals {
@@ -91,15 +101,19 @@ struct NowPlayingV2View: View {
                     if let goal = session.goal, !(goal.checklistItems ?? []).isEmpty {
                         checklistPill.padding(.bottom, 10)
                     }
-                    controls
+                    controls()
                     if session.goal?.screenTimeBlockingEnabled == true {
                         unlockPill.padding(.top, 14)
                     }
                 }
                 .padding(.horizontal, 22)
                 .padding(.bottom, 12)
+                }
             }
+            .frame(width: geo.size.width, height: geo.size.height)
         }
+        }
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
         .foregroundStyle(theme.ink)
         // Rounded while dragged; the mask ignores the safe area so the gradient stays full-bleed.
         .mask { RoundedRectangle(cornerRadius: dragOffset > 0 ? 38 : 0, style: .continuous).ignoresSafeArea() }
@@ -115,7 +129,8 @@ struct NowPlayingV2View: View {
             .onChanged { value in
                 let dy = value.translation.height
                 guard dy > 0, dy > abs(value.translation.width) else { return }
-                if showList && hasIntervals && value.startLocation.y > 240 && dragOffset == 0 { return }
+                let onList = isWide ? value.startLocation.x > size.width / 2 : showList && value.startLocation.y > 240
+                if hasIntervals && onList && dragOffset == 0 { return }
                 dragOffset = dy
             }
             .onEnded { value in
@@ -140,6 +155,69 @@ struct NowPlayingV2View: View {
         if alreadyLoaded && intervalTimer.phase != .idle { return }
         if !alreadyLoaded { intervalTimer.load(from: listSession) }
         intervalTimer.start()
+        if activeSessionDetails.isPaused { intervalTimer.pause() }
+    }
+
+    // MARK: Landscape
+
+    @ViewBuilder
+    private func wideLayout(elapsed: TimeInterval) -> some View {
+        Group {
+            if hasIntervals {
+                HStack(spacing: 28) {
+                    VStack(spacing: 0) {
+                        Text(session.title)
+                            .font(Glow.heading(20)).lineLimit(1).minimumScaleFactor(0.8)
+                            .padding(.horizontal, 48) // clear of the minimise button
+                            .frame(height: 40)
+                        Spacer(minLength: 8)
+                        ring(elapsed: elapsed, size: min(max(size.height - 150, 120), 320), lineWidth: 10)
+                        Spacer(minLength: 10)
+                        controls(scale: 0.78)
+                    }
+                    .frame(width: size.width * 0.42)
+                    VStack(spacing: 10) {
+                        IntervalSetlist(timer: intervalTimer, theme: theme)
+                        pills
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            } else {
+                HStack(spacing: 24) {
+                    ring(elapsed: elapsed, size: min(size.height - 32, size.width * 0.42, 420), lineWidth: 14)
+                        .frame(maxWidth: .infinity)
+                    VStack(spacing: 18) {
+                        VStack(spacing: 4) {
+                            Text(theme.displayName.uppercased())
+                                .font(Glow.label(11)).tracking(1.4).opacity(0.75)
+                            titleBlock.padding(.top, -18)
+                        }
+                        controls()
+                        pills
+                    }
+                    .frame(maxWidth: .infinity)
+                }
+            }
+        }
+        .padding(.vertical, 12)
+        .padding(.horizontal, 12)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay(alignment: .topLeading) {
+            minimiseButton.buttonStyle(.plain).padding(12)
+        }
+    }
+
+    /// Checklist, pairing and unlock notes, side by side where they fit.
+    @ViewBuilder private var pills: some View {
+        let hasChecklist = !(session.goal?.checklistItems ?? []).isEmpty
+        let unlocks = session.goal?.screenTimeBlockingEnabled == true
+        if hasChecklist || unlocks || !pairings.isEmpty {
+            FlowLayoutV2(spacing: 8) {
+                if hasChecklist { checklistPill }
+                if let pair = pairings.first { pairPill(pair) }
+                if unlocks { unlockPill }
+            }
+        }
     }
 
     // MARK: Pieces
@@ -182,15 +260,19 @@ struct NowPlayingV2View: View {
         .accessibilityElement(children: .combine)
     }
 
+    private var minimiseButton: some View {
+        Button { dismiss() } label: {
+            Image(systemName: "chevron.down")
+                .font(.system(size: 16, weight: .bold))
+                .frame(width: 40, height: 40)
+                .background(.white.opacity(0.4), in: Circle())
+        }
+        .accessibilityLabel("Minimise")
+    }
+
     private var topBar: some View {
         HStack {
-            Button { dismiss() } label: {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 16, weight: .bold))
-                    .frame(width: 40, height: 40)
-                    .background(.white.opacity(0.4), in: Circle())
-            }
-            .accessibilityLabel("Minimise")
+            minimiseButton
             Spacer()
             Text(theme.displayName.uppercased())
                 .font(Glow.label(11)).tracking(1.4)
@@ -267,10 +349,11 @@ struct NowPlayingV2View: View {
                     .monospacedDigit()
                     .tickingNumbers(Int(elapsed))
             } else {
-                VStack(spacing: 4) {
+                VStack(spacing: size < 220 ? 0 : 4) {
                     Text(Self.clock(elapsed))
-                        .font(.system(size: 56, weight: .heavy))
+                        .font(.system(size: size * 0.2, weight: .heavy))
                         .monospacedDigit()
+                        .lineLimit(1).minimumScaleFactor(0.6)
                         .tickingNumbers(Int(elapsed))
                     if target > 0 {
                         Text("\(Int(min(progress, 9.99) * 100))% complete")
@@ -279,7 +362,7 @@ struct NowPlayingV2View: View {
                             .opacity(0.75)
                             .tickingNumbers(Int(min(progress, 9.99) * 100))
                     }
-                    if let ghost {
+                    if let ghost, size >= 220 {
                         let diff = Int(((ghost - elapsed) / 60).rounded())
                         Text(diff > 0 ? "▼ \(diff) min to last \(Self.weekdayShort)" : "▲ ahead of last \(Self.weekdayShort)")
                             .font(Glow.body(12, weight: .bold))
@@ -293,21 +376,21 @@ struct NowPlayingV2View: View {
         .accessibilityLabel("Elapsed \(Self.clock(elapsed))")
     }
 
-    private var controls: some View {
-        HStack(spacing: 34) {
+    private func controls(scale: CGFloat = 1) -> some View {
+        HStack(spacing: 34 * scale) {
             Button(action: onStopTapped) {
                 Image(systemName: "stop.fill")
-                    .font(.system(size: 20, weight: .bold))
-                    .frame(width: 58, height: 58)
+                    .font(.system(size: 20 * scale, weight: .bold))
+                    .frame(width: 58 * scale, height: 58 * scale)
                     .background(.white.opacity(0.45), in: Circle())
             }
             .accessibilityLabel("Stop")
 
             Button { onPauseTapped?() } label: {
                 Image(systemName: activeSessionDetails.isPaused ? "play.fill" : "pause.fill")
-                    .font(.system(size: 32, weight: .black))
+                    .font(.system(size: 32 * scale, weight: .black))
                     .foregroundStyle(.white)
-                    .frame(width: 90, height: 90)
+                    .frame(width: 90 * scale, height: 90 * scale)
                     .background(theme.ink, in: Circle())
             }
             .accessibilityLabel(activeSessionDetails.isPaused ? "Resume" : "Pause")
@@ -342,7 +425,7 @@ struct NowPlayingV2View: View {
                             .font(.system(size: 20, weight: .bold))
                     }
                 }
-                .frame(width: 58, height: 58)
+                .frame(width: 58 * scale, height: 58 * scale)
                 .background(.white.opacity(intervalTimer.currentIsCounter ? 0.75 : 0.45), in: Circle())
                 .contentShape(Circle())
             }

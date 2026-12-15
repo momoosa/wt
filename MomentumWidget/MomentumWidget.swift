@@ -295,11 +295,14 @@ struct MomentumWidgetEntryView: View {
     var entry: Provider.Entry
 
     var body: some View {
-        switch widgetFamily {
-        case .systemMedium: MediumWidgetView(entry: entry)
-        case .systemLarge, .systemExtraLarge: LargeWidgetView(entry: entry)
-        default: SmallWidgetView(entry: entry)
+        Group {
+            switch widgetFamily {
+            case .systemMedium: MediumWidgetView(entry: entry)
+            case .systemLarge, .systemExtraLarge: LargeWidgetView(entry: entry)
+            default: SmallWidgetView(entry: entry)
+            }
         }
+        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
     }
 }
 
@@ -463,7 +466,7 @@ struct WidgetRow: View {
         .padding(.trailing, compact ? 8 : 11)
         .padding(.vertical, compact ? 7 : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Glow.card, in: .widgetCard(14, outer: outer))
+        .modifier(WidgetCard(fill: Glow.card, radius: 14, outer: outer))
     }
 }
 
@@ -514,7 +517,7 @@ struct WidgetPill: View {
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(item.theme.gradient, in: .widgetCard(12, outer: outer))
+        .modifier(WidgetCard(fill: item.theme.gradient, radius: 12, outer: outer))
     }
 }
 
@@ -530,7 +533,7 @@ struct SmallWidgetView: View {
                 VStack(spacing: 5) {
                     ForEach(Array(top.enumerated()), id: \.element.id) { index, item in
                         Link(destination: item.url) {
-                            WidgetPill(item: item, outer: index == 0 ? .top : index == 2 ? .bottom : [])
+                            WidgetPill(item: item, outer: .ends(index, of: top.count))
                         }
                     }
                     // Keep pills the same height when fewer than three are left.
@@ -539,7 +542,6 @@ struct SmallWidgetView: View {
                 .padding(8)
             }
         }
-        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
     }
 }
 
@@ -557,7 +559,7 @@ struct MediumWidgetView: View {
                         WidgetHero(item: first, titleSize: 15, playSize: 34)
                             .padding(12)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                            .background(first.theme.gradient, in: .widgetCard(16, outer: items.count > 1 ? .leading : .all))
+                            .modifier(WidgetCard(fill: first.theme.gradient, radius: 16, outer: items.count > 1 ? .leading : .all))
                     }
                     if items.count > 1 {
                         VStack(spacing: 6) {
@@ -576,7 +578,6 @@ struct MediumWidgetView: View {
                 WidgetAllDone(doneCount: entry.doneCount)
             }
         }
-        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
     }
 }
 
@@ -612,7 +613,7 @@ struct WidgetMiniCard: View {
         .foregroundStyle(item.theme.ink)
         .padding(11)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .background(item.theme.gradient, in: .widgetCard(16, outer: outer))
+        .modifier(WidgetCard(fill: item.theme.gradient, radius: 16, outer: outer))
     }
 }
 
@@ -641,7 +642,7 @@ struct LargeWidgetView: View {
                     WidgetHero(item: first, titleSize: 17, playSize: 38)
                         .padding(13)
                         .frame(maxWidth: .infinity, minHeight: 112, maxHeight: .infinity, alignment: .topLeading)
-                        .background(first.theme.gradient, in: .widgetCard(18, outer: pair.isEmpty && later.isEmpty ? .bottom : Set<WidgetCorner>()))
+                        .modifier(WidgetCard(fill: first.theme.gradient, radius: 18, outer: pair.isEmpty && later.isEmpty ? .all : .top))
                 }
                 if !pair.isEmpty {
                     HStack(spacing: 7) {
@@ -673,7 +674,6 @@ struct LargeWidgetView: View {
             }
         }
         .padding(12)
-        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
     }
 
     private func summary(left: Int, done: Int) -> String {
@@ -744,20 +744,36 @@ extension Set where Element == WidgetCorner {
     static let bottom: Self = [.bottomLeading, .bottomTrailing]
     static let leading: Self = [.topLeading, .bottomLeading]
     static let all: Self = [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing]
+
+    /// Top corners for the first card in a stack, bottom corners for the last.
+    static func ends(_ index: Int, of count: Int) -> Self {
+        var corners: Self = []
+        if index == 0 { corners.formUnion(Self.top) }
+        if index == count - 1 { corners.formUnion(Self.bottom) }
+        return corners
+    }
 }
 
-extension Shape where Self == ConcentricRectangle {
-    /// A card whose `outer` corners follow the widget's own corner radius (concentric
-    /// with it); the rest keep `radius`.
-    static func widgetCard(_ radius: CGFloat, outer: Set<WidgetCorner>) -> ConcentricRectangle {
-        func style(_ corner: WidgetCorner) -> Edge.Corner.Style {
-            outer.contains(corner) ? .concentric : .fixed(radius)
-        }
-        return ConcentricRectangle(
-            topLeadingCorner: style(.topLeading),
-            topTrailingCorner: style(.topTrailing),
-            bottomLeadingCorner: style(.bottomLeading),
-            bottomTrailingCorner: style(.bottomTrailing)
-        )
+/// A card whose `outer` corners have the widget's own corner radius; the rest keep `radius`.
+struct WidgetCard<Fill: ShapeStyle>: ViewModifier {
+    let fill: Fill
+    let radius: CGFloat
+    let outer: Set<WidgetCorner>
+    /// The Home Screen's own widget radius, measured on iPhone: WidgetKit reports 0
+    /// for `containerCornerInsets`, and concentric shapes only give a smaller one.
+    private var widgetRadius: CGFloat { 28.5 }
+
+    func body(content: Content) -> some View {
+        content.background(fill, in: UnevenRoundedRectangle(
+            topLeadingRadius: value(.topLeading),
+            bottomLeadingRadius: value(.bottomLeading),
+            bottomTrailingRadius: value(.bottomTrailing),
+            topTrailingRadius: value(.topTrailing),
+            style: .continuous
+        ))
+    }
+
+    private func value(_ corner: WidgetCorner) -> CGFloat {
+        outer.contains(corner) ? max(widgetRadius, radius) : radius
     }
 }

@@ -45,6 +45,61 @@ struct IntervalRepCounterTests {
         t.stop()
     }
 
+    // Steps are 30 s with a 5 s break between them.
+    @Test("Time the app spent suspended counts, through several steps")
+    func catchesUp() {
+        let t = timer([nil, nil, nil, "5", nil])
+        let start = Date.now
+        t.now = { start }
+        t.skipTo(index: 0)
+        t.now = { start.addingTimeInterval(45) } // 30 + 5 break + 10 into step 2
+        t.catchUp()
+        #expect(t.currentIntervalIndex == 1)
+        #expect(t.secondsRemaining == 20)
+        t.now = { start.addingTimeInterval(3600) }
+        t.catchUp()
+        #expect(t.currentIntervalIndex == 3) // a counted step waits
+        #expect(t.phase == .playing)
+        t.stop()
+    }
+
+    @Test("Pausing holds the step; stepping while paused stays paused")
+    func pauseHolds() {
+        let t = timer([nil, nil])
+        let start = Date.now
+        t.now = { start }
+        t.skipTo(index: 0)
+        t.now = { start.addingTimeInterval(10) }
+        t.pause()
+        t.now = { start.addingTimeInterval(500) }
+        t.catchUp()
+        #expect(t.secondsRemaining == 20)
+        t.skipToNext()
+        #expect(t.phase == .paused && t.currentIntervalIndex == 1)
+        t.resume()
+        #expect(t.phase == .playing && t.secondsRemaining == 30)
+        t.stop()
+    }
+
+    @Test("Live Activity buttons act on the step they were showing")
+    func liveActivityButtons() {
+        let t = timer([nil, "3", nil])
+        let start = Date.now
+        t.now = { start }
+        t.skipTo(index: 0)
+        // The first step ended while suspended: "next" on it lands on the second, not the third.
+        t.now = { start.addingTimeInterval(40) }
+        t.perform(.next, shownIndex: 0)
+        #expect(t.currentIntervalIndex == 1)
+        t.perform(.count, shownIndex: 1)
+        #expect(t.currentRepsDone == 1)
+        #expect(t.liveActivitySteps?.current.countDone == 1)
+        t.perform(.previous, shownIndex: 1)
+        #expect(t.currentIntervalIndex == 0)
+        #expect(t.liveActivitySteps?.next?.name == "Step 1")
+        t.stop()
+    }
+
     @Test("A target that isn't a number finishes on one tap")
     func nonNumericIsDone() {
         let t = timer(["max", nil])

@@ -49,6 +49,8 @@ final class IntervalTimerManager {
     var onIntervalComplete: ((IntervalSession) -> Void)?
     var onAllIntervalsComplete: (() -> Void)?
     var onPhaseChange: ((Phase) -> Void)?
+    /// The step, its count or whether it's running changed (not every second).
+    var onStepChange: (() -> Void)?
     
     // MARK: - Computed Properties
     
@@ -102,6 +104,7 @@ final class IntervalTimerManager {
             completeCurrentInterval()
         } else {
             HapticFeedbackManager.trigger(.light)
+            onStepChange?()
         }
     }
 
@@ -174,6 +177,15 @@ final class IntervalTimerManager {
     
     @ObservationIgnored
     private nonisolated(unsafe) var timer: Timer?
+
+    /// When the running countdown (step or break) ends; nil when paused or on a counter.
+    /// Counting against the clock keeps the routine right after the app was suspended.
+    @ObservationIgnored
+    private(set) var deadline: Date?
+
+    /// The clock, replaceable in tests.
+    @ObservationIgnored
+    var now: () -> Date = { .now }
     
     deinit {
         timer?.invalidate()
@@ -219,26 +231,32 @@ final class IntervalTimerManager {
             }
         }
         
-        secondsRemaining = currentIntervalSession?.interval?.durationSeconds ?? 0
+        beginStep(at: now())
         phase = .playing
         onPhaseChange?(.playing)
         startTimer()
+        onStepChange?()
         
         HapticFeedbackManager.trigger(.medium)
     }
     
     func pause() {
+        catchUp()
         guard phase == .playing || phase == .transition else { return }
         stopTimer()
+        deadline = nil
         phase = .paused
         onPhaseChange?(.paused)
+        onStepChange?()
     }
     
     func resume() {
         guard phase == .paused else { return }
         phase = .playing
+        deadline = currentIsCounter ? nil : now().addingTimeInterval(TimeInterval(secondsRemaining))
         onPhaseChange?(.playing)
         startTimer()
+        onStepChange?()
     }
     
     func togglePause() {
@@ -251,8 +269,10 @@ final class IntervalTimerManager {
     
     func stop() {
         stopTimer()
+        deadline = nil
         phase = .idle
         onPhaseChange?(.idle)
+        onStepChange?()
     }
     
     /// Skip to the next interval
@@ -286,13 +306,7 @@ final class IntervalTimerManager {
         }
         
         currentIntervalIndex = targetIndex
-        secondsRemaining = intervalSessions[targetIndex].interval?.durationSeconds ?? 0
-        
-        if phase != .playing {
-            phase = .playing
-            onPhaseChange?(.playing)
-            startTimer()
-        }
+        playFromCurrentStep()
         
         HapticFeedbackManager.trigger(.medium)
     }
@@ -301,7 +315,8 @@ final class IntervalTimerManager {
     func skipToPrevious() {
         guard currentIntervalIndex > 0 else {
             // Restart current interval
-            secondsRemaining = currentIntervalSession?.interval?.durationSeconds ?? 0
+            currentIntervalSession?.elapsedSeconds = 0
+            playFromCurrentStep()
             return
         }
         
@@ -312,13 +327,26 @@ final class IntervalTimerManager {
         prevSession.elapsedSeconds = 0
         
         currentIntervalIndex = prevIndex
-        secondsRemaining = prevSession.interval?.durationSeconds ?? 0
-        
-        if phase != .playing {
+        playFromCurrentStep()
+    }
+
+    /// Restarts the current step's countdown. A paused routine stays paused.
+    private func playFromCurrentStep() {
+        beginStep(at: now())
+        if phase == .paused {
+            deadline = nil
+        } else if phase != .playing {
             phase = .playing
             onPhaseChange?(.playing)
             startTimer()
         }
+        onStepChange?()
+    }
+
+    private func beginStep(at start: Date) {
+        let seconds = currentInterval?.durationSeconds ?? 0
+        secondsRemaining = seconds
+        deadline = currentIsCounter ? nil : start.addingTimeInterval(TimeInterval(seconds))
     }
     
     // MARK: - Timer
@@ -338,59 +366,43 @@ final class IntervalTimerManager {
     }
     
     private func tick() {
-        switch phase {
-        case .playing:
-            tickPlaying()
-        case .transition:
-            tickTransition()
-        default:
-            break
-        }
-    }
-    
-    private func tickPlaying() {
-        // Counter steps hold here until the user taps Done (skipToNext).
-        if currentIsCounter { return }
-        guard secondsRemaining > 0 else {
-            completeCurrentInterval()
-            return
-        }
-        
-        secondsRemaining -= 1
-        
-        // Update elapsed seconds on the session model
-        if let current = currentIntervalSession, let interval = current.interval {
-            current.elapsedSeconds = interval.durationSeconds - secondsRemaining
-        }
-        
+        let before = phase == .transition ? transitionSecondsRemaining : secondsRemaining
+        let step = currentIntervalIndex, was = phase
+        catchUp()
         // Haptic at 3, 2, 1
-        if secondsRemaining <= 3 && secondsRemaining > 0 {
+        let left = phase == .transition ? transitionSecondsRemaining : secondsRemaining
+        if step == currentIntervalIndex, was == phase, left != before, (1...3).contains(left) {
             HapticFeedbackManager.trigger(.light)
         }
-        
-        if secondsRemaining == 0 {
-            completeCurrentInterval()
+    }
+
+    /// Brings the routine up to the current time, through every step that ended
+    /// since the last look. Counter steps hold until the user finishes them.
+    func catchUp() {
+        let time = now()
+        // Timers can fire a touch early; don't wait another second for the last bit.
+        while let end = deadline, end.timeIntervalSince(time) < 0.3 {
+            if phase == .playing {
+                completeCurrentInterval(at: end, quiet: time.timeIntervalSince(end) > 2)
+            } else if phase == .transition {
+                finishTransition(at: end, quiet: time.timeIntervalSince(end) > 2)
+            } else {
+                return
+            }
+        }
+        guard let end = deadline else { return }
+        let left = max(0, Int(end.timeIntervalSince(time).rounded()))
+        if phase == .transition {
+            transitionSecondsRemaining = left
+        } else if phase == .playing {
+            secondsRemaining = left
+            if let current = currentIntervalSession, let interval = current.interval {
+                current.elapsedSeconds = max(0, interval.durationSeconds - left)
+            }
         }
     }
     
-    private func tickTransition() {
-        guard transitionSecondsRemaining > 0 else {
-            finishTransition()
-            return
-        }
-        
-        transitionSecondsRemaining -= 1
-        
-        if transitionSecondsRemaining <= 3 && transitionSecondsRemaining > 0 {
-            HapticFeedbackManager.trigger(.light)
-        }
-        
-        if transitionSecondsRemaining == 0 {
-            finishTransition()
-        }
-    }
-    
-    private func completeCurrentInterval() {
+    private func completeCurrentInterval(at end: Date? = nil, quiet: Bool = false) {
         guard let current = currentIntervalSession else { return }
         
         current.isCompleted = true
@@ -398,19 +410,21 @@ final class IntervalTimerManager {
         onIntervalComplete?(current)
         
         // End of a step: a clear double tap, distinct from the start buzz.
-        HapticFeedbackManager.trigger(.success)
+        if !quiet { HapticFeedbackManager.trigger(.success) }
         
-        advanceToNextInterval(haptic: false)
+        advanceToNextInterval(at: end, haptic: false)
     }
     
-    private func advanceToNextInterval(haptic: Bool = true) {
+    private func advanceToNextInterval(at start: Date? = nil, haptic: Bool = true) {
         let nextIndex = currentIntervalIndex + 1
         
         if nextIndex >= intervalSessions.count {
             // All intervals complete
             stopTimer()
+            deadline = nil
             phase = .completed
             onPhaseChange?(.completed)
+            onStepChange?()
             onAllIntervalsComplete?()
             HapticFeedbackManager.trigger(.success)
             return
@@ -420,19 +434,81 @@ final class IntervalTimerManager {
         // time (and an empty bar) during the break rather than the last step's 0:00.
         currentIntervalIndex = nextIndex
         secondsRemaining = currentIntervalSession?.interval?.durationSeconds ?? 0
+        // Skipped while paused: wait on the next step instead of starting its break.
+        if phase == .paused {
+            onStepChange?()
+            return
+        }
         transitionSecondsRemaining = transitionDuration
+        deadline = (start ?? now()).addingTimeInterval(TimeInterval(transitionDuration))
         phase = .transition
         onPhaseChange?(.transition)
+        if timer == nil { startTimer() }
+        onStepChange?()
         
         if haptic { HapticFeedbackManager.trigger(.medium) }
     }
     
-    private func finishTransition() {
-        secondsRemaining = currentIntervalSession?.interval?.durationSeconds ?? 0
+    private func finishTransition(at start: Date, quiet: Bool) {
+        beginStep(at: start)
         phase = .playing
         onPhaseChange?(.playing)
+        onStepChange?()
         
         // The break is over: a firm buzz as the next step starts.
-        HapticFeedbackManager.trigger(.heavy)
+        if !quiet { HapticFeedbackManager.trigger(.heavy) }
+    }
+
+    // MARK: - Live Activity
+
+    /// Carries out a Live Activity button. `index` is the step it was showing.
+    func perform(_ action: IntervalStepAction, shownIndex index: Int) {
+        catchUp()
+        guard isActive else { return }
+        switch action {
+        case .previous:
+            skipToPrevious()
+        case .next:
+            // Already moved past the step that was on screen: that was the "next".
+            if currentIntervalIndex <= index { skipToNext() } else { onStepChange?() }
+        case .count:
+            if currentIntervalIndex == index { logRep() } else { onStepChange?() }
+        }
+    }
+
+    /// The current step and the one after it, for the Live Activity.
+    var liveActivitySteps: (current: MomentumWidgetAttributes.Step, next: MomentumWidgetAttributes.Step?)? {
+        guard isActive, let current = step(at: currentIntervalIndex) else { return nil }
+        if phase == .transition, let deadline {
+            var pause = current
+            pause.isBreak = true
+            pause.duration = TimeInterval(transitionDuration)
+            pause.remaining = TimeInterval(transitionSecondsRemaining)
+            pause.startsAt = deadline.addingTimeInterval(-TimeInterval(transitionDuration))
+            pause.endsAt = deadline
+            return (pause, step(at: currentIntervalIndex, startingAt: deadline))
+        }
+        var running = current
+        running.remaining = TimeInterval(secondsRemaining)
+        if let deadline {
+            running.startsAt = deadline.addingTimeInterval(-running.duration)
+            running.endsAt = deadline
+        }
+        let next = deadline.flatMap {
+            step(at: currentIntervalIndex + 1, startingAt: $0.addingTimeInterval(TimeInterval(transitionDuration)))
+        }
+        return (running, next)
+    }
+
+    private func step(at index: Int, startingAt start: Date? = nil) -> MomentumWidgetAttributes.Step? {
+        guard intervalSessions.indices.contains(index), let interval = intervalSessions[index].interval else { return nil }
+        let seconds = TimeInterval(interval.durationSeconds)
+        let runs = !interval.isCounter
+        return .init(name: interval.name, index: index, total: intervalSessions.count,
+                     startsAt: runs ? start : nil, endsAt: runs ? start?.addingTimeInterval(seconds) : nil,
+                     duration: seconds, remaining: seconds, isCounter: interval.isCounter,
+                     countDone: interval.isCounter ? intervalSessions[index].elapsedSeconds : 0,
+                     countTotal: interval.repsTarget.flatMap(Self.countTarget),
+                     countUnit: (interval.repsTarget?.contains("×") ?? false) ? "sets" : "reps")
     }
 }

@@ -47,6 +47,8 @@ extension ContentView {
             onOpen: { session in navigation.selectedSession = session },
             onPlanner: { navigation.showPlannerSheet = true },
             onNewGoal: { v2.goalEditor = GoalEditorV2Request(goal: nil) },
+            onSkip: { session in withAnimation { skip(session: session) } },
+            onUnskip: { session in withAnimation { viewModel.sessionViewModel.resumeSession(session) } },
             onOpenRecap: { v2.showRecap = true },
             onCloseRecap: { withAnimation { v2.bannerVisible = false } },
             zoomNamespace: animation
@@ -123,7 +125,11 @@ extension ContentView {
                 onStart: { handleV2Play(session) },
                 onAddEntry: { navigation.sessionToLogManually = session },
                 onSkip: {
-                    skip(session: session)
+                    if session.status == .skipped {
+                        viewModel.sessionViewModel.resumeSession(session)
+                    } else {
+                        skip(session: session)
+                    }
                     navigation.selectedSession = nil
                     v2.goalsTabSession = nil
                 },
@@ -166,6 +172,9 @@ extension ContentView {
 
     /// Play on any v2 card: start (or pause) via the existing handler, then open Now playing.
     func handleV2Play(_ session: GoalSession) {
+        // Starting a goal that was skipped or set aside brings it back.
+        if session.status == .skipped { viewModel.sessionViewModel.resumeSession(session) }
+        if let goalID = session.goal?.id { LaterStore.shared.set(nil, for: goalID) }
         // Tick goals log with ✓ — no timer, no Now playing (README §17.5).
         if let goal = session.goal, goal.isTickGoal {
             NudgeLedger.shared.resolve(goalID: goal.id, outcome: .started)
@@ -282,8 +291,14 @@ extension ContentView {
         }
     }
 
+    /// The morning overview for the coming week (Me → Notifications).
+    func v2ScheduleOverview() {
+        V2Notifications.scheduleOverview(goals: useV2Design ? goals : [])
+    }
+
     func v2BecameActive() {
         guard useV2Design else { return }
+        v2ScheduleOverview()
         WindDownManager.shared.apply()
         PairedAppsManager.shared.sessionDidChange(
             theme: miniPlayerV2Session?.glowTheme,

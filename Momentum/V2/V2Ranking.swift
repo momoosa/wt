@@ -38,7 +38,7 @@ enum V2Ranking {
             freeMinutesNow: dayStrip.hasCalendarAccess ? freeNow : nil,
             minutesSinceMeetingEnded: sinceMeeting,
             isWFHDay: dayStrip.hasCalendarAccess && !dayStrip.hasOfficeEvent,
-            focus: nil,
+            focus: FocusFilterStore.shared.activeFocus,
             exerciseMinutesToday: nil,
             mood: MoodStore.shared.todaysBand,
             minutesToBedtime: wind.settings.enabled ? wind.minutesToBedtime(now) : nil,

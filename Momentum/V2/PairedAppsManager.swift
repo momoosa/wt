@@ -186,6 +186,7 @@ struct PairedAppsView: View {
                 }
             }
         }
+        .glowForm()
         .navigationTitle("Paired apps")
         .familyActivityPicker(
             isPresented: Binding(get: { picking != nil }, set: { if !$0 { commit() } }),

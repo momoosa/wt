@@ -27,7 +27,7 @@ struct IntervalRoutineScreen: View {
                         templatesCard
                     } else {
                         summary
-                        stepsCard
+                        stepCards
                     }
                 }
                 .padding(.horizontal, 16)
@@ -100,12 +100,15 @@ struct IntervalRoutineScreen: View {
 
     // MARK: Steps
 
-    private var stepsCard: some View {
-        VStack(alignment: .leading, spacing: 0) {
+    /// One card per step; a repeat block is a card holding its own steps.
+    private var stepCards: some View {
+        VStack(alignment: .leading, spacing: 10) {
             ForEach(Array(items.enumerated()), id: \.offset) { i, item in
                 switch item {
                 case .step(let step):
-                    IntervalStepRow(step: step, theme: theme, divider: i > 0) { edit(.init(item: i, step: nil)) }
+                    IntervalStepRow(step: step, theme: theme, divider: false) { edit(.init(item: i, step: nil)) }
+                        .padding(.horizontal, 14).padding(.vertical, 6)
+                        .glowCard(radius: 16)
                 case .group(let times, let steps):
                     group(index: i, times: times, steps: steps)
                 }
@@ -117,18 +120,16 @@ struct IntervalRoutineScreen: View {
                     .background(theme.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(theme.accent)
             }
-            .padding(.top, 10)
-            Text("Timed steps move on by themselves; counted steps wait for “Done”.")
+            Text("Timed steps move on by themselves; counted steps wait for you.")
                 .font(Glow.body(11.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
-                .padding(.top, 10)
+                .padding(.horizontal, 4)
         }
-        .padding(16)
-        .glowCard(radius: 18)
     }
 
     private func group(index i: Int, times: Int, steps: [IntervalStep]) -> some View {
-        VStack(alignment: .leading, spacing: 0) {
+        VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 8) {
+                Image(systemName: "repeat").font(.system(size: 12, weight: .heavy)).foregroundStyle(theme.accent)
                 Text("REPEAT").font(Glow.label(10.5)).tracking(1.2).foregroundStyle(theme.accent)
                 Spacer()
                 miniButton("minus", label: "Fewer repeats") { setTimes(i, max(2, times - 1)) }
@@ -139,18 +140,16 @@ struct IntervalRoutineScreen: View {
             .padding(.bottom, 2)
             ForEach(Array(steps.enumerated()), id: \.offset) { j, step in
                 IntervalStepRow(step: step, theme: theme, divider: false) { edit(.init(item: i, step: j)) }
+                    .padding(.horizontal, 12).padding(.vertical, 3)
+                    .background(Glow.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
             addMenu(includeRepeat: false) { appendToGroup(i, $0) } label: {
                 Text("+ Add to repeat").font(Glow.body(12, weight: .heavy)).foregroundStyle(theme.accent)
             }
             .padding(.top, 4)
         }
-        .padding(.leading, 10)
-        .overlay(alignment: .leading) {
-            RoundedRectangle(cornerRadius: 1.5).fill(theme.accent).frame(width: 3)
-        }
-        .padding(.vertical, 8)
-        .overlay(alignment: .top) { if i > 0 { Rectangle().fill(Glow.hairline).frame(height: 1) } }
+        .padding(14)
+        .glowCard(radius: 18)
     }
 
     // MARK: Adding

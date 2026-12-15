@@ -33,6 +33,7 @@ struct GoalDetailV2View: View {
     private var theme: GlowTheme { goal.glowTheme }
     private var pace: WeeklyPace { goal.weeklyPace() }
     private var status: GoalCardStatus { goal.cardStatus() }
+    private var isSkipped: Bool { session.status == .skipped }
 
     var body: some View {
         ScrollView {
@@ -223,22 +224,36 @@ struct GoalDetailV2View: View {
     private var actionTiles: some View {
         HStack(spacing: 10) {
             tile("Add entry", "plus", onAddEntry)
-            tile("Skip today", "forward", onSkip)
+            Menu {
+                LaterMenuItems(goalID: goal.id) { dismiss() }
+            } label: {
+                tileLabel(LaterStore.shared.date(for: goal.id)?.formatted(date: .omitted, time: .shortened) ?? "Later", "clock")
+            }
+            .buttonStyle(.plain)
+            .disabled(isRunning || isSkipped)
+            .opacity(isRunning || isSkipped ? 0.45 : 1)
+            tile(isSkipped ? "Undo skip" : "Skip today", isSkipped ? "arrow.uturn.backward" : "forward", onSkip)
+                .disabled(isRunning)
+                .opacity(isRunning ? 0.45 : 1)
             tile("Edit goal", "pencil", onEdit)
         }
     }
 
     private func tile(_ title: String, _ symbol: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            VStack(spacing: 6) {
-                Image(systemName: symbol).font(.system(size: 18, weight: .bold))
-                Text(title.uppercased()).font(Glow.label(10)).tracking(1)
-            }
-            .foregroundStyle(Glow.ink)
-            .frame(maxWidth: .infinity, minHeight: 72)
-            .glowCard(radius: 16)
+        Button(action: action) { tileLabel(title, symbol) }
+            .buttonStyle(.plain)
+    }
+
+    private func tileLabel(_ title: String, _ symbol: String) -> some View {
+        VStack(spacing: 6) {
+            Image(systemName: symbol).font(.system(size: 18, weight: .bold))
+            Text(title.uppercased()).font(Glow.label(10)).tracking(0.6)
+                .lineLimit(1).minimumScaleFactor(0.7)
         }
-        .buttonStyle(.plain)
+        .foregroundStyle(Glow.ink)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, minHeight: 72)
+        .glowCard(radius: 16)
     }
 
     // MARK: Insight

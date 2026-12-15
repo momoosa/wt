@@ -24,6 +24,8 @@ struct TodayV3View: View {
     var onOpen: (GoalSession) -> Void
     var onPlanner: () -> Void
     var onNewGoal: () -> Void = {}
+    var onSkip: (GoalSession) -> Void = { _ in }
+    var onUnskip: (GoalSession) -> Void = { _ in }
     var onOpenRecap: () -> Void = {}
     var onCloseRecap: () -> Void = {}
     /// Shared namespace for the card → detail zoom transition.
@@ -31,6 +33,7 @@ struct TodayV3View: View {
 
     @State private var dayStrip = DayStripModel()
     @State private var momentStore = MomentStore.shared
+    @State private var laterStore = LaterStore.shared
     @Environment(\.scenePhase) private var scenePhase
     /// Where each section starts, in content coordinates ("todayContent").
     @State private var sectionY: [TodaySection: CGFloat] = [:]
@@ -43,7 +46,7 @@ struct TodayV3View: View {
             let now = timeline.date
             // One pass per render: every goal's history is scanned once, then reused.
             let snap = TodaySnapshot(sessions: sessions, now: now, dayStrip: dayStrip,
-                                     weatherCondition: weatherCondition, moments: momentStore.moments,
+                                     weatherCondition: weatherCondition, moments: momentStore.moments, later: laterStore,
                                      runningGoalID: sessions.first { $0.id == activeSessionID }?.goal?.id)
             let sections = TodayPill.pills(for: snap)
             ScrollViewReader { proxy in
@@ -64,6 +67,7 @@ struct TodayV3View: View {
                                  onPlay: { onPlay(hero) })
                             .glowZoomSource(id: hero.id, in: zoomNamespace, radius: 24)
                             .onTapGesture { onOpen(hero) }
+                            .contextMenu { setAsideMenu(hero) }
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
                             .modifier(SectionAnchor(section: .now, positions: $sectionY))
                     }
@@ -76,6 +80,7 @@ struct TodayV3View: View {
                                             onPlay: { onPlay(session) })
                                     .glowZoomSource(id: session.id, in: zoomNamespace, radius: 18)
                                     .onTapGesture { onOpen(session) }
+                                    .contextMenu { setAsideMenu(session) }
                             }
                             if snap.ranked.count == 2 { Color.clear.frame(maxWidth: .infinity) }
                         }
@@ -103,6 +108,7 @@ struct TodayV3View: View {
                                                onPlay: { onPlay(session) })
                                         .glowZoomSource(id: session.id, in: zoomNamespace, radius: 16)
                                         .onTapGesture { onOpen(session) }
+                                        .contextMenu { setAsideMenu(session) }
                                 }
                             }
                         }
@@ -113,14 +119,32 @@ struct TodayV3View: View {
                             .modifier(SectionAnchor(section: .done, positions: $sectionY))
                         VStack(spacing: 8) {
                             ForEach(snap.done) { session in
-                                DoneRow(session: session, status: snap.status[session.id])
+                                DoneRow(session: session, status: snap.status[session.id],
+                                        isRunning: session.id == activeSessionID, onPlay: { onPlay(session) })
                                     .glowZoomSource(id: session.id, in: zoomNamespace, radius: 14)
                                     .onTapGesture { onOpen(session) }
                             }
                         }
                     }
 
-                    if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 {
+                    if !snap.skipped.isEmpty {
+                        Menu {
+                            Section("Bring back") {
+                                ForEach(snap.skipped) { session in
+                                    Button(session.goal?.title ?? session.title, systemImage: "arrow.uturn.backward") { onUnskip(session) }
+                                }
+                            }
+                        } label: {
+                            Label("\(snap.skipped.count) skipped today", systemImage: "arrow.uturn.backward")
+                                .font(Glow.body(12.5, weight: .bold))
+                                .foregroundStyle(Glow.inkSoft)
+                                .frame(maxWidth: .infinity, minHeight: 44)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                    }
+
+                    if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 && snap.skipped.isEmpty {
                         EmptyToday()
                     } else if snap.hiddenTickingOver > 0 || snap.resting > 0 {
                         Text([snap.hiddenTickingOver > 0 ? "+ \(snap.hiddenTickingOver) more ticking over" : nil,
@@ -130,7 +154,7 @@ struct TodayV3View: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 8)
-                    } else {
+                    } else if snap.skipped.isEmpty {
                         Text("Nothing else fits right now. Momentum stays quiet until a moment does.")
                             .font(Glow.body(12.5))
                             .foregroundStyle(Glow.inkSoft)
@@ -206,6 +230,15 @@ struct TodayV3View: View {
                 }
                 .accessibilityLabel("New goal")
             }
+        }
+    }
+
+    @ViewBuilder
+    private func setAsideMenu(_ session: GoalSession) -> some View {
+        if let goal = session.goal, session.id != activeSessionID {
+            LaterMenuItems(goalID: goal.id)
+            Divider()
+            Button("Skip today", systemImage: "forward") { onSkip(session) }
         }
     }
 
@@ -369,9 +402,11 @@ private struct TodaySnapshot {
     /// Ticking-over goals with no moment right now, and resting goals (README §18.6).
     var hiddenTickingOver = 0
     var resting = 0
+    /// Skipped for today; back tomorrow.
+    var skipped: [GoalSession] = []
 
     init(sessions: [GoalSession], now: Date, dayStrip: DayStripModel,
-         weatherCondition: WeatherCondition?, moments: [Moment], runningGoalID: UUID?) {
+         weatherCondition: WeatherCondition?, moments: [Moment], later: LaterStore, runningGoalID: UUID?) {
         var nextPrompt: [UUID: Date] = [:]
         var states: [UUID: GoalFocus] = [:]
         var open: [GoalSession] = []
@@ -379,6 +414,7 @@ private struct TodaySnapshot {
             let state = session.goal?.focusState ?? .focus
             // Resting goals leave Today entirely; their history stays.
             if state == .resting { resting += 1; continue }
+            if session.status == .skipped { skipped.append(session); continue }
             states[session.id] = state
             let eval = session.goal?.rhythmEvaluation(now: now)
             if var s = eval?.status {
@@ -438,6 +474,10 @@ private struct TodaySnapshot {
         var slots: [UUID: LaterSlot] = [:]
         for session in ordered {
             guard let goal = session.goal else { slots[session.id] = .fits; continue }
+            if goal.id != runningGoalID, let until = later.date(for: goal.id, now: now) {
+                slots[session.id] = LaterSlot(date: until, lead: "Set aside until \(until.formatted(date: .omitted, time: .shortened))")
+                continue
+            }
             slots[session.id] = V2Ranking.slot(for: goal, status: status[session.id], nextPrompt: nextPrompt[session.id],
                                                moments: moments, context: context, forecast: forecast, cache: &outlookCache)
         }
@@ -508,11 +548,85 @@ private struct SkyBackground: View {
             .frame(height: 520)
             .frame(maxWidth: .infinity)
             .background(Glow.paper)
-            .ignoresSafeArea(edges: .top)
+            .ignoresSafeArea(edges: [.top, .horizontal])
     }
 }
 
 // MARK: - Cards
+
+/// The top pick's number: light sweeps across it and a few sparkles twinkle, then it
+/// rests for a while. Still, with one sparkle, when Reduce Motion is on.
+private struct GlisteningNumber: View {
+    let value: Int
+    let ink: Color
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private struct Glint {
+        var sweep: CGFloat = -1
+        var first: CGFloat = 0
+        var second: CGFloat = 0
+        var third: CGFloat = 0
+    }
+
+    var body: some View {
+        if reduceMotion {
+            number(Glint(first: 1))
+        } else {
+            KeyframeAnimator(initialValue: Glint(), repeating: true) { number($0) } keyframes: { _ in
+                KeyframeTrack(\.sweep) {
+                    LinearKeyframe(-1, duration: 0.6)
+                    CubicKeyframe(1, duration: 0.9)
+                    LinearKeyframe(1, duration: 2.7)
+                }
+                KeyframeTrack(\.first) { twinkle(after: 0.9, rest: 2.5) }
+                KeyframeTrack(\.second) { twinkle(after: 1.2, rest: 2.2) }
+                KeyframeTrack(\.third) { twinkle(after: 1.55, rest: 1.85) }
+            }
+        }
+    }
+
+    @KeyframeTrackContentBuilder<CGFloat>
+    private func twinkle(after delay: Double, rest: Double) -> some KeyframeTrackContent<CGFloat> {
+        LinearKeyframe(0, duration: delay)
+        CubicKeyframe(1, duration: 0.3)
+        CubicKeyframe(0, duration: 0.5)
+        LinearKeyframe(0, duration: rest)
+    }
+
+    private func number(_ glint: Glint) -> some View {
+        let text = Text("\(value)").font(Glow.heading(24))
+        return text
+            .foregroundStyle(ink)
+            .overlay {
+                GeometryReader { geo in
+                    LinearGradient(colors: [.clear, .white, .clear], startPoint: .leading, endPoint: .trailing)
+                        .frame(width: geo.size.width * 1.6, height: geo.size.height * 1.6)
+                        .rotationEffect(.degrees(20))
+                        .position(x: geo.size.width * (0.5 + 1.8 * glint.sweep), y: geo.size.height / 2)
+                }
+                .mask { text }
+            }
+            .overlay {
+                ZStack {
+                    sparkle(glint.first, size: 11).offset(x: 9, y: -10)
+                    sparkle(glint.second, size: 7).offset(x: -9, y: -4)
+                    sparkle(glint.third, size: 8).offset(x: 8, y: 8)
+                }
+            }
+            .padding(.trailing, 5)
+    }
+
+    private func sparkle(_ amount: CGFloat, size: CGFloat) -> some View {
+        Image(systemName: "sparkle")
+            .font(.system(size: size, weight: .black))
+            .foregroundStyle(.white)
+            .scaleEffect(amount)
+            .rotationEffect(.degrees(45 * (1 - amount)))
+            .opacity(amount)
+            .accessibilityHidden(true)
+    }
+}
 
 private struct HeroCard: View {
     let session: GoalSession
@@ -524,8 +638,11 @@ private struct HeroCard: View {
         let theme = session.glowTheme
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Text("1 · BEST RIGHT NOW")
-                    .font(Glow.label(10)).tracking(1.4)
+                HStack(spacing: 7) {
+                    GlisteningNumber(value: 1, ink: theme.ink)
+                    Text("BEST RIGHT NOW").font(Glow.label(10)).tracking(1.4)
+                }
+                .accessibilityElement(children: .combine)
                 if status?.isBehind == true { CatchUpTag() }
                 if status?.isCritical == true { ImportantTag() }
                 Spacer()
@@ -770,9 +887,34 @@ private struct NothingFitsCard: View {
     }
 }
 
+/// "Later" choices, for a goal's menu: set it aside for part of today.
+struct LaterMenuItems: View {
+    let goalID: UUID
+    var onPicked: () -> Void = {}
+
+    var body: some View {
+        if LaterStore.shared.date(for: goalID) != nil {
+            Button("Bring back now", systemImage: "arrow.uturn.up") { pick(nil) }
+        }
+        Section("Later") {
+            ForEach(LaterStore.options(), id: \.title) { option in
+                Button(option.title, systemImage: "clock") { pick(option.date) }
+            }
+        }
+    }
+
+    private func pick(_ date: Date?) {
+        withAnimation { LaterStore.shared.set(date, for: goalID) }
+        onPicked()
+    }
+}
+
 private struct DoneRow: View {
     let session: GoalSession
     let status: GoalCardStatus?
+    let isRunning: Bool
+    /// Doing more than planned still counts.
+    let onPlay: () -> Void
 
     var body: some View {
         let theme = session.glowTheme
@@ -799,6 +941,10 @@ private struct DoneRow: View {
             if let status {
                 Text(status.today?.doneLine ?? status.short)
                     .font(Glow.body(11.5, weight: .bold)).foregroundStyle(Glow.inkSoft)
+            }
+            // Ticked goals have no timer to start again.
+            if status?.isTick != true {
+                GlowPlayButton(theme: theme, style: .gradient, size: 36, isRunning: isRunning, action: onPlay)
             }
         }
         .padding(.horizontal, 14)

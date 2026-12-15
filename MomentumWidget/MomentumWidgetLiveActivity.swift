@@ -2,7 +2,10 @@
 //  MomentumWidgetLiveActivity.swift
 //  MomentumWidget
 //
-//  Created by Mo Moosa on 01/02/2026.
+//  The running session on the Lock Screen and in the Dynamic Island, in the v2 look:
+//  the goal's theme gradient and glyph, a live timer, a pace bar and round controls.
+//  The bar and timer are system-driven (`timerInterval`), so they keep moving while
+//  the app is suspended.
 //
 
 import ActivityKit
@@ -11,375 +14,344 @@ import SwiftUI
 import MomentumKit
 import AppIntents
 
-// Note: MomentumWidgetAttributes is now defined in MomentumKit/SessionTimerIntents.swift
+// Note: MomentumWidgetAttributes is defined in MomentumKit/SessionTimerIntents.swift
 
-// MARK: - Circular Progress View (Widget Version)
+// MARK: - What the views need
 
-struct CircularProgressView: View {
-    let progress: Double
-    let lineWidth: CGFloat
-    let size: CGFloat
-    let foregroundColor: Color
-    let backgroundColor: Color
-    let animateOnAppear: Bool
-    
-    @State private var animatedProgress: Double = 0
-    
-    init(
-        progress: Double,
-        lineWidth: CGFloat = 12,
-        size: CGFloat = 80,
-        foregroundColor: Color,
-        backgroundColor: Color,
-        animateOnAppear: Bool = true
-    ) {
-        self.progress = progress
-        self.lineWidth = lineWidth
-        self.size = size
-        self.foregroundColor = foregroundColor
-        self.backgroundColor = backgroundColor
-        self.animateOnAppear = animateOnAppear
+private struct ActivityModel {
+    let attributes: MomentumWidgetAttributes
+    let state: MomentumWidgetAttributes.ContentState
+
+    init(_ context: ActivityViewContext<MomentumWidgetAttributes>) {
+        attributes = context.attributes
+        state = context.state
+        // Redrawn when the step ran out while the app was suspended: show the next one.
+        if context.isStale, let end = context.state.step?.endsAt, end <= .now.addingTimeInterval(1), let next = context.state.nextStep {
+            step = next
+        } else {
+            step = context.state.step
+        }
     }
-    
+
+    /// The routine's step, if the goal has one.
+    let step: MomentumWidgetAttributes.Step?
+
+    /// Activities started before the v2 fields existed infer their theme from the title.
+    var theme: GlowTheme {
+        attributes.glowTheme.flatMap(GlowTheme.init(rawValue:))
+            ?? .infer(tagTitle: nil, themeID: nil, goalTitle: attributes.goalTitle)
+    }
+    var symbol: String { attributes.symbol ?? theme.symbol }
+    var target: TimeInterval { attributes.dailyTarget }
+    /// When the timer would have started had today's time been one stretch.
+    var start: Date { state.startDate.addingTimeInterval(-state.elapsedTime) }
+
+    /// "Run" during a routine, "Paused", or the amount it's heading for.
+    var detail: String {
+        if !state.isActive { return "Paused" }
+        if let step { return "Step \(step.index + 1) of \(step.total)" }
+        return targetText.map { "of \($0) today" } ?? theme.displayName
+    }
+
+    var targetText: String? {
+        guard target >= 60 else { return nil }
+        let minutes = Int((target / 60).rounded())
+        return minutes < 60 ? "\(minutes) min" : minutes % 60 == 0 ? "\(minutes / 60) h" : "\(minutes / 60) h \(minutes % 60) min"
+    }
+}
+
+// MARK: - Pieces
+
+private struct ActivityTimer: View {
+    let model: ActivityModel
+
     var body: some View {
-        Circle()
-            .stroke(backgroundColor, lineWidth: lineWidth)
-            .frame(width: size, height: size)
-            .overlay {
-                Circle()
-                    .trim(from: 0, to: min(animatedProgress, 1.0))
-                    .stroke(
-                        foregroundColor,
-                        style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                    )
-                    .frame(width: size, height: size)
-                    .rotationEffect(.degrees(-90))
+        Group {
+            if model.state.isActive {
+                Text(timerInterval: model.start...Date.distantFuture, countsDown: false)
+            } else {
+                Text(Duration.seconds(model.state.elapsedTime).formatted(
+                    .time(pattern: model.state.elapsedTime >= 3600 ? .hourMinuteSecond : .minuteSecond)))
             }
-            .onAppear {
-                if animateOnAppear {
-                    withAnimation(.spring(response: 0.8, dampingFraction: 0.7)) {
-                        animatedProgress = progress
-                    }
+        }
+        .monospacedDigit()
+        .multilineTextAlignment(.trailing)
+        .lineLimit(1)
+        .minimumScaleFactor(0.7)
+    }
+}
+
+private struct ActivityBar: View {
+    let model: ActivityModel
+    let tint: Color
+
+    var body: some View {
+        if model.target > 0 {
+            Group {
+                if model.state.isActive {
+                    ProgressView(timerInterval: model.start...model.start.addingTimeInterval(model.target), countsDown: false,
+                                 label: { EmptyView() }, currentValueLabel: { EmptyView() })
                 } else {
-                    animatedProgress = progress
+                    ProgressView(value: min(model.state.elapsedTime / model.target, 1))
                 }
             }
-            .onChange(of: progress) { oldValue, newValue in
-                withAnimation(.spring(response: 0.6, dampingFraction: 0.8)) {
-                    animatedProgress = newValue
-                }
-            }
+            .progressViewStyle(.linear)
+            .tint(tint)
+        }
     }
 }
 
-// MARK: - Theme Color Helpers
+private struct ActivityControls: View {
+    let model: ActivityModel
+    let size: CGFloat
+    /// Pause / play is solid; stop is the quieter one.
+    let solid: Color
+    let onSolid: Color
+    let quiet: Color
 
-extension ActivityViewContext where Attributes == MomentumWidgetAttributes {
-    var themeNeonColor: Color {
-        Color(hex: attributes.themeNeon) ?? .blue
+    var body: some View {
+        HStack(spacing: 10) {
+            Button(intent: StopTimerIntent(sessionID: model.attributes.sessionID, dayID: model.attributes.dayID)) {
+                disc("stop.fill", fill: quiet, glyph: solid)
+            }
+            .accessibilityLabel("Stop")
+            Button(intent: PauseResumeTimerIntent(sessionID: model.attributes.sessionID, dayID: model.attributes.dayID)) {
+                disc(model.state.isActive ? "pause.fill" : "play.fill", fill: solid, glyph: onSolid)
+            }
+            .accessibilityLabel(model.state.isActive ? "Pause" : "Resume")
+        }
+        .buttonStyle(.plain)
     }
-    
-    var themeDarkColor: Color {
-        Color(hex: attributes.themeDark)?.opacity(0.3) ?? .gray.opacity(0.3)
+
+    private func disc(_ symbol: String, fill: Color, glyph: Color) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.38, weight: .black))
+            .foregroundStyle(glyph)
+            .frame(width: size, height: size)
+            .background(fill, in: Circle())
     }
 }
 
-// MARK: - Live Activity Widget
+/// "Toe curls ........ 0:24" over its bar, or "4 of 10 reps" for a counted step.
+private struct ActivityStepRow: View {
+    let model: ActivityModel
+    let step: MomentumWidgetAttributes.Step
+    let tint: Color
+
+    var body: some View {
+        VStack(spacing: 5) {
+            HStack(spacing: 8) {
+                Text(step.isBreak ? "Next: \(step.name)" : step.name)
+                    .font(Glow.body(14, weight: .heavy)).lineLimit(1)
+                Spacer(minLength: 4)
+                ActivityStepValue(model: model, step: step)
+                    .font(Glow.body(14, weight: .heavy))
+            }
+            bar.progressViewStyle(.linear).tint(tint)
+        }
+    }
+
+    @ViewBuilder private var bar: some View {
+        if step.isCounter && !step.isBreak {
+            ProgressView(value: Double(step.countDone), total: Double(max(step.countTotal ?? 1, 1)))
+        } else if model.state.isActive, let start = step.startsAt, let end = step.endsAt, end > start {
+            ProgressView(timerInterval: start...end, countsDown: false, label: { EmptyView() }, currentValueLabel: { EmptyView() })
+        } else {
+            ProgressView(value: step.duration > 0 ? min(max(1 - step.remaining / step.duration, 0), 1) : 0)
+        }
+    }
+}
+
+private struct ActivityStepValue: View {
+    let model: ActivityModel
+    let step: MomentumWidgetAttributes.Step
+    var short = false
+
+    var body: some View {
+        Group {
+            if step.isCounter && !step.isBreak {
+                if let total = step.countTotal {
+                    Text(short ? "\(step.countDone)/\(total)" : "\(step.countDone) of \(total) \(step.countUnit)")
+                        .contentTransition(.numericText(value: Double(step.countDone)))
+                } else {
+                    Text("To do")
+                }
+            } else if model.state.isActive, let start = step.startsAt, let end = step.endsAt, end > start {
+                Text(timerInterval: start...end, countsDown: true)
+                    .multilineTextAlignment(.trailing)
+                    .frame(maxWidth: short ? 46 : 64, alignment: .trailing)
+            } else {
+                Text(Duration.seconds(step.remaining).formatted(.time(pattern: .minuteSecond)))
+            }
+        }
+        .monospacedDigit()
+        .lineLimit(1)
+    }
+}
+
+/// Previous, count (for counted steps) and next.
+private struct ActivityStepControls: View {
+    let model: ActivityModel
+    let step: MomentumWidgetAttributes.Step
+    let size: CGFloat
+    let glyph: Color
+    let quiet: Color
+
+    var body: some View {
+        HStack(spacing: 8) {
+            button(.previous, label: "Previous interval") { disc("backward.end.fill") }
+            if step.isCounter && !step.isBreak {
+                button(.count, label: step.countTotal == nil ? "Done" : "Count one") {
+                    Text(step.countTotal == nil ? "Done" : "+1")
+                        .font(Glow.body(15, weight: .heavy)).foregroundStyle(glyph)
+                        .padding(.horizontal, 16).frame(height: size)
+                        .background(quiet, in: Capsule())
+                }
+            }
+            button(.next, label: "Next interval") { disc("forward.end.fill") }
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func button(_ action: IntervalStepAction, label: String, @ViewBuilder content: () -> some View) -> some View {
+        Button(intent: IntervalStepIntent(sessionID: model.attributes.sessionID, stepIndex: step.index, action: action), label: content)
+            .accessibilityLabel(label)
+    }
+
+    private func disc(_ symbol: String) -> some View {
+        Image(systemName: symbol)
+            .font(.system(size: size * 0.36, weight: .bold)).foregroundStyle(glyph)
+            .frame(width: size, height: size)
+            .background(quiet, in: Circle())
+    }
+}
+
+// MARK: - Live Activity
 
 struct MomentumWidgetLiveActivity: Widget {
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: MomentumWidgetAttributes.self) { context in
-            // Lock screen/banner UI
-            LiveActivityLockScreenView(context: context)
-                .activityBackgroundTint(Color(hex: context.attributes.themeDark)?.opacity(0.3))
-                .activitySystemActionForegroundColor(Color.white)
-
+            let model = ActivityModel(context)
+            LiveActivityLockScreenView(model: model)
+                .activityBackgroundTint(model.theme.stops[1])
+                .activitySystemActionForegroundColor(model.theme.ink)
         } dynamicIsland: { context in
-            DynamicIsland {
-                // Expanded UI
+            let model = ActivityModel(context)
+            // The island is always black, so the gradient's light end carries the colour.
+            let light = model.theme.stops[0]
+            // It also cuts off at 160 points, so a routine tightens up here too.
+            let compact = model.step != nil
+            let top: CGFloat = compact ? 34 : 44
+            return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
-                        let elapsed = currentElapsed(context: context, at: timeline.date)
-                        let progress = currentProgress(context: context, at: timeline.date)
-                        
-                        CircularProgressView(
-                            progress: progress,
-                            lineWidth: 6,
-                            size: 50,
-                            foregroundColor: context.themeNeonColor,
-                            backgroundColor: context.themeDarkColor,
-                            animateOnAppear: false
-                        )
-                        .overlay {
-                            Text("\(Int(progress * 100))%")
-                                .font(.caption2)
-                                .fontWeight(.bold)
-                        }
+                    glyph(model, size: top)
+                        .padding(.leading, 4)
+                }
+                DynamicIslandExpandedRegion(.center) {
+                    VStack(alignment: .leading, spacing: compact ? 0 : 2) {
+                        Text(model.attributes.goalTitle)
+                            .font(Glow.heading(16)).foregroundStyle(.white).lineLimit(1).minimumScaleFactor(0.75)
+                        Text(model.detail)
+                            .font(Glow.body(12.5, weight: .bold)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                     }
+                    .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
-                    VStack(alignment: .trailing, spacing: 2) {
-                        if context.state.isActive {
-                            // Calculate the effective start date accounting for elapsed time
-                            let effectiveStart = context.state.startDate.addingTimeInterval(-context.state.elapsedTime)
-                            Text(timerInterval: effectiveStart...Date.distantFuture, countsDown: false)
-                                .font(.title3)
-                                .fontWeight(.bold)
-                                .monospacedDigit()
-                                .multilineTextAlignment(.trailing)
-                                .contentTransition(.numericText())
-                        } else {
-                            Text(context.state.elapsedTime.formatted(style: .components))
-                                .font(.title3)
-                                .fontWeight(.bold)
-                                .contentTransition(.numericText())
-                        }
-                        
-                        Text("/ \(context.attributes.dailyTarget.formatted(style: .components))")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                    ActivityTimer(model: model)
+                        .font(Glow.heading(compact ? 21 : 24)).foregroundStyle(light)
+                        .frame(width: compact ? 76 : 88, height: top, alignment: .trailing)
+                        .padding(.trailing, 4)
                 }
                 DynamicIslandExpandedRegion(.bottom) {
-                    VStack(spacing: 12) {
-                        VStack(spacing: 2) {
-                            Text(context.attributes.goalTitle)
-                                .font(.headline)
-                                .lineLimit(1)
-                            
-                            if let intervalName = context.state.currentIntervalName {
-                                Text(intervalName)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(1)
-                            }
+                    VStack(spacing: compact ? 7 : 8) {
+                        if let step = model.step {
+                            ActivityStepRow(model: model, step: step, tint: light).foregroundStyle(.white)
                         }
-                        
-                        HStack(spacing: 16) {
-                            // Pause/Resume button
-                            Button(intent: PauseResumeTimerIntent(sessionID: context.attributes.sessionID, dayID: context.attributes.dayID)) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: context.state.isActive ? "pause.circle.fill" : "play.circle.fill")
-                                }
-                                .frame(maxWidth: .infinity)
+                        HStack(spacing: 14) {
+                            if let step = model.step {
+                                ActivityStepControls(model: model, step: step, size: 32, glyph: light, quiet: .white.opacity(0.16))
+                            } else {
+                                ActivityBar(model: model, tint: light)
                             }
-                            .buttonStyle(.plain)
-                            
-                            // Stop button
-                            Button(intent: StopTimerIntent(sessionID: context.attributes.sessionID, dayID: context.attributes.dayID)) {
-                                HStack(spacing: 6) {
-                                    Image(systemName: "stop.circle.fill")
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
-                            .buttonStyle(.plain)
+                            Spacer(minLength: 0)
+                            ActivityControls(model: model, size: compact ? 32 : 40, solid: light, onSolid: model.theme.ink, quiet: .white.opacity(0.16))
                         }
                     }
+                    .padding(.horizontal, 4)
+                    .padding(.top, compact ? 0 : 6)
                 }
             } compactLeading: {
-                TimelineView(.periodic(from: .now, by: 1.0)) { timeline in
-                    let progress = currentProgress(context: context, at: timeline.date)
-                    
-                    HStack(spacing: 4) {
-                        Circle()
-                            .fill(context.themeNeonColor)
-                            .frame(width: 8, height: 8)
-                        Text("\(Int(progress * 100))%")
-                            .font(.caption2)
-                            .fontWeight(.bold)
-                    }
-                }
+                glyph(model, size: 24)
             } compactTrailing: {
-                if context.state.isActive {
-                    // Calculate the effective start date accounting for elapsed time
-                    let effectiveStart = context.state.startDate.addingTimeInterval(-context.state.elapsedTime)
-                    Text(timerInterval: effectiveStart...Date.distantFuture, countsDown: false)
-                        .font(.caption2)
-                        .fontWeight(.bold)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
-                } else {
-                    Text(formatCompactTime(context.state.elapsedTime))
-                        .font(.caption2)
-                        .fontWeight(.bold)
-                        .monospacedDigit()
-                        .contentTransition(.numericText())
+                Group {
+                    if let step = model.step {
+                        ActivityStepValue(model: model, step: step, short: true)
+                    } else {
+                        ActivityTimer(model: model)
+                    }
                 }
+                    .font(Glow.body(13, weight: .heavy))
+                    .foregroundStyle(light)
+                    .frame(width: 46, alignment: .trailing)
             } minimal: {
-                Circle()
-                    .fill(context.themeNeonColor)
-                    .frame(width: 12, height: 12)
+                glyph(model, size: 24)
             }
-            .keylineTint(Color(hex: context.attributes.themeNeon))
+            .keylineTint(light)
         }
+    }
+
+    private func glyph(_ model: ActivityModel, size: CGFloat) -> some View {
+        Image(systemName: model.state.isActive ? model.symbol : "pause.fill")
+            .font(.system(size: size * 0.46, weight: .bold))
+            .foregroundStyle(model.theme.ink)
+            .frame(width: size, height: size)
+            .background(model.theme.gradient, in: Circle())
     }
 }
 
-// MARK: - Lock Screen View
+// MARK: - Lock Screen
 
-struct LiveActivityLockScreenView: View {
-    let context: ActivityViewContext<MomentumWidgetAttributes>
-    
+private struct LiveActivityLockScreenView: View {
+    let model: ActivityModel
+
     var body: some View {
-        TimelineView(.periodic(from: .now, by: 1.0)) { timelineContext in
-            HStack(alignment: .center, spacing: 16) {
-                CircularProgressView(
-                    progress: currentProgress(at: timelineContext.date),
-                    lineWidth: 8,
-                    size: 60,
-                    foregroundColor: context.themeNeonColor,
-                    backgroundColor: context.themeDarkColor,
-                    animateOnAppear: false
-                )
-                .overlay {
-                    Text("\(Int(currentProgress(at: timelineContext.date) * 100))%")
-                        .font(.headline)
-                        .fontWeight(.bold)
+        let theme = model.theme
+        // The Lock Screen cuts off at 160 points, so a routine tightens up to fit its extra row.
+        let compact = model.step != nil
+        VStack(spacing: compact ? 8 : 12) {
+            HStack(spacing: 12) {
+                Image(systemName: model.symbol)
+                    .font(.system(size: compact ? 16 : 18, weight: .bold))
+                    .frame(width: compact ? 36 : 42, height: compact ? 36 : 42)
+                    .background(.white.opacity(0.55), in: RoundedRectangle(cornerRadius: 13, style: .continuous))
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(model.attributes.goalTitle)
+                        .font(Glow.heading(17)).lineLimit(1).minimumScaleFactor(0.85)
+                    Text(model.detail)
+                        .font(Glow.body(12.5, weight: .bold)).opacity(0.7).lineLimit(1)
                 }
-                
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(context.attributes.goalTitle)
-                        .font(.headline)
-                        .fontWeight(.bold)
-                    
-                    HStack(spacing: 4) {
-                        if context.state.isActive {
-                            // Calculate the effective start date accounting for elapsed time
-                            let effectiveStart = context.state.startDate.addingTimeInterval(-context.state.elapsedTime)
-                            Text(timerInterval: effectiveStart...Date.distantFuture, countsDown: false)
-                                .font(.subheadline)
-                                .monospacedDigit()
-                                .contentTransition(.numericText())
-                        } else {
-                            Text(context.state.elapsedTime.formatted(style: .components))
-                                .font(.subheadline)
-                                .contentTransition(.numericText())
-                        }
-                        
-                        Text("/ \(context.attributes.dailyTarget.formatted(style: .components))")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                    
-                    if let intervalName = context.state.currentIntervalName {
-                        Text(intervalName)
-                            .font(.caption)
-                            .foregroundStyle(context.themeNeonColor)
-                            .lineLimit(1)
-                    }
-                }
-                
-                Spacer()
-                VStack {
-                    
-                    // Pause/Resume button
-                    Button(intent: PauseResumeTimerIntent(sessionID: context.attributes.sessionID, dayID: context.attributes.dayID)) {
-                        HStack(spacing: 4) {
-                            Image(systemName: context.state.isActive ? "pause.circle.fill" : "play.circle.fill")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    Spacer()
-                    // Stop button
-                    Button(intent: StopTimerIntent(sessionID: context.attributes.sessionID, dayID: context.attributes.dayID)) {
-                        HStack(spacing: 4) {
-                            Image(systemName: "stop.circle.fill")
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
-                .font(.title)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                ActivityTimer(model: model)
+                    .font(Glow.heading(compact ? 24 : 30))
+                    .frame(width: 112, alignment: .trailing)
             }
-            .padding()
+            if let step = model.step {
+                ActivityStepRow(model: model, step: step, tint: theme.ink)
+            }
+            HStack(spacing: 16) {
+                if let step = model.step {
+                    ActivityStepControls(model: model, step: step, size: 38, glyph: theme.ink, quiet: .white.opacity(0.5))
+                    Spacer(minLength: 0)
+                } else {
+                    ActivityBar(model: model, tint: theme.ink)
+                    if model.target <= 0 { Spacer(minLength: 0) }
+                }
+                ActivityControls(model: model, size: compact ? 38 : 42, solid: theme.ink, onSolid: .white, quiet: .white.opacity(0.5))
+            }
         }
-    }
-    
-    private func currentElapsed(at date: Date) -> TimeInterval {
-        if context.state.isActive {
-            return context.state.elapsedTime + date.timeIntervalSince(context.state.startDate)
-        }
-        return context.state.elapsedTime
-    }
-    
-    private func currentProgress(at date: Date) -> Double {
-        guard context.attributes.dailyTarget > 0 else { return 0 }
-        return currentElapsed(at: date) / context.attributes.dailyTarget
-    }
-}
-
-// MARK: - Helper Functions
-
-func currentElapsed(context: ActivityViewContext<MomentumWidgetAttributes>, at date: Date) -> TimeInterval {
-    if context.state.isActive {
-        return context.state.elapsedTime + date.timeIntervalSince(context.state.startDate)
-    }
-    return context.state.elapsedTime
-}
-
-func currentProgress(context: ActivityViewContext<MomentumWidgetAttributes>, at date: Date) -> Double {
-    guard context.attributes.dailyTarget > 0 else { return 0 }
-    return currentElapsed(context: context, at: date) / context.attributes.dailyTarget
-}
-
-func formatCompactTime(_ seconds: TimeInterval) -> String {
-    let totalSeconds = Int(seconds)
-    let hours = totalSeconds / 3600
-    let minutes = (totalSeconds % 3600) / 60
-    
-    if hours > 0 {
-        return "\(hours)h \(minutes)m"
-    } else {
-        return "\(minutes)m"
-    }
-}
-
-// MARK: - Helper Extensions
-
-extension ActivityViewContext where Attributes == MomentumWidgetAttributes {
-    var currentElapsed: TimeInterval {
-        if state.isActive {
-            return state.elapsedTime + Date.now.timeIntervalSince(state.startDate)
-        }
-        return state.elapsedTime
-    }
-    
-    var currentProgress: Double {
-        guard attributes.dailyTarget > 0 else { return 0 }
-        return currentElapsed / attributes.dailyTarget
-    }
-}
-
-extension Color {
-    init?(hex: String) {
-        let hex = hex.trimmingCharacters(in: CharacterSet.alphanumerics.inverted)
-        var int: UInt64 = 0
-        Scanner(string: hex).scanHexInt64(&int)
-        let a, r, g, b: UInt64
-        switch hex.count {
-        case 3: // RGB (12-bit)
-            (a, r, g, b) = (255, (int >> 8) * 17, (int >> 4 & 0xF) * 17, (int & 0xF) * 17)
-        case 6: // RGB (24-bit)
-            (a, r, g, b) = (255, int >> 16, int >> 8 & 0xFF, int & 0xFF)
-        case 8: // ARGB (32-bit)
-            (a, r, g, b) = (int >> 24, int >> 16 & 0xFF, int >> 8 & 0xFF, int & 0xFF)
-        default:
-            return nil
-        }
-        self.init(
-            .sRGB,
-            red: Double(r) / 255,
-            green: Double(g) / 255,
-            blue: Double(b) / 255,
-            opacity: Double(a) / 255
-        )
-    }
-    
-    func toHex() -> String {
-        guard let components = UIColor(self).cgColor.components else { return "#000000" }
-        let r = components[0]
-        let g = components[1]
-        let b = components[2]
-        return String(format: "#%02lX%02lX%02lX", lroundf(Float(r * 255)), lroundf(Float(g * 255)), lroundf(Float(b * 255)))
+        .foregroundStyle(theme.ink)
+        .padding(compact ? 14 : 16)
+        .background(theme.gradient)
     }
 }
 
@@ -388,38 +360,16 @@ extension Color {
 extension MomentumWidgetAttributes {
     fileprivate static var preview: MomentumWidgetAttributes {
         MomentumWidgetAttributes(
-            sessionID: UUID().uuidString,
-            dayID: "2026-02-08",
-            goalTitle: "Reading",
-            dailyTarget: 3600, // 1 hour
-            themeLight: "#93C5FD",
-            themeDark: "#1E40AF",
-            themeNeon: "#3B82F6"
-        )
-    }
-}
-
-extension MomentumWidgetAttributes.ContentState {
-    fileprivate static var active: MomentumWidgetAttributes.ContentState {
-        MomentumWidgetAttributes.ContentState(
-            elapsedTime: 1800, // 30 minutes
-            startDate: Date.now.addingTimeInterval(-300), // Started 5 minutes ago
-            isActive: true
-        )
-    }
-     
-    fileprivate static var paused: MomentumWidgetAttributes.ContentState {
-        MomentumWidgetAttributes.ContentState(
-            elapsedTime: 2400, // 40 minutes
-            startDate: Date.now,
-            isActive: false
+            sessionID: UUID().uuidString, dayID: "2026-02-08", goalTitle: "Reading", dailyTarget: 3600,
+            themeLight: "#93C5FD", themeDark: "#1E40AF", themeNeon: "#3B82F6",
+            glowTheme: GlowTheme.learn.rawValue, symbol: "book.closed"
         )
     }
 }
 
 #Preview("Notification", as: .content, using: MomentumWidgetAttributes.preview) {
-   MomentumWidgetLiveActivity()
+    MomentumWidgetLiveActivity()
 } contentStates: {
-    MomentumWidgetAttributes.ContentState.active
-    MomentumWidgetAttributes.ContentState.paused
+    MomentumWidgetAttributes.ContentState(elapsedTime: 1800, startDate: .now.addingTimeInterval(-300), isActive: true)
+    MomentumWidgetAttributes.ContentState(elapsedTime: 2400, startDate: .now, isActive: false)
 }

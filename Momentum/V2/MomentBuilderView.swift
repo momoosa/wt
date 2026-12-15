@@ -596,8 +596,8 @@ private struct StickerEditor: View {
         case .bedtime:
             MiniStep(value: $condition.bedtimeMinutes, range: 15...120, step: 15, suffix: " min")
         case .focus:
-            HStack(spacing: 6) {
-                ForEach([MomentFocus.work, .personal, .reading], id: \.self) { f in
+            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 6), count: 3), spacing: 6) {
+                ForEach(MomentFocus.allCases, id: \.self) { f in
                     Opt(title: f.displayName, on: condition.focuses.contains(f)) { BuilderCondition.toggle(f, in: &condition.focuses) }
                 }
             }

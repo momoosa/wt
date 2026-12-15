@@ -201,6 +201,47 @@ final class MomentStore {
     }
 }
 
+// MARK: - Later
+
+/// Goals set aside with "Later": out of the top three until the time passes.
+@MainActor
+@Observable
+final class LaterStore {
+    static let shared = LaterStore()
+    private static let key = "v2.laterUntil"
+
+    private(set) var until: [String: Date]
+
+    private init() {
+        until = (UserDefaults.v2.dictionary(forKey: Self.key) as? [String: Date]) ?? [:]
+    }
+
+    /// nil once the time has passed.
+    func date(for goalID: UUID, now: Date = .now) -> Date? {
+        until[goalID.uuidString].flatMap { $0 > now ? $0 : nil }
+    }
+
+    func set(_ date: Date?, for goalID: UUID, now: Date = .now) {
+        guard date != nil || until[goalID.uuidString] != nil else { return }
+        until = until.filter { $0.value > now }
+        until[goalID.uuidString] = date
+        UserDefaults.v2.set(until, forKey: Self.key)
+        // Nudges for it wait too.
+        if let date { V2Settings.silence(goalID: goalID, until: date) }
+    }
+
+    /// Today only: an hour, three hours, this evening. "Tomorrow" is what Skip today does.
+    static func options(now: Date = .now, calendar: Calendar = .current) -> [(title: String, date: Date)] {
+        let midnight = calendar.startOfDay(for: now).addingTimeInterval(86_400)
+        var result: [(title: String, date: Date)] = [("In an hour", now.addingTimeInterval(3600)),
+                                                     ("In 3 hours", now.addingTimeInterval(3 * 3600))]
+        if let evening = calendar.date(bySettingHour: 18, minute: 0, second: 0, of: now), evening > now.addingTimeInterval(3600) {
+            result.append(("This evening", evening))
+        }
+        return result.filter { $0.date < midnight }
+    }
+}
+
 // MARK: - Session moods
 
 enum SessionMood: Int, Codable, CaseIterable, Identifiable {

@@ -193,7 +193,7 @@ struct PlannerConfigurationSheet: View {
     var body: some View {
         NavigationStack {
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
+                VStack(alignment: .leading, spacing: 14) {
                     
                     availableTimeSection
                     
@@ -201,22 +201,29 @@ struct PlannerConfigurationSheet: View {
                     
                     themesSection
                 }
-                .padding(.horizontal, 20)
+                .padding(.horizontal, 16)
                 .padding(.top, 8)
-                .padding(.bottom, 100)
+                .padding(.bottom, 16)
             }
             .safeAreaInset(edge: .bottom) {
                 confirmButton
             }
-            .navigationTitle("Tune the list")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") {
-                        dismiss()
-                    }
+            .safeAreaInset(edge: .top) {
+                HStack {
+                    EditorCloseButton { dismiss() }
+                    Spacer()
+                    Text("Tune the list").font(Glow.body(15, weight: .heavy))
+                    Spacer()
+                    Color.clear.frame(width: 38, height: 38)
                 }
+                .padding(.horizontal, 16)
+                .padding(.top, 14)
+                .padding(.bottom, 6)
+                .background(Glow.paper)
             }
+            .toolbar(.hidden, for: .navigationBar)
+            .background(Glow.paper.ignoresSafeArea())
+            .foregroundStyle(Glow.ink)
         }
         .navigationTransition(
             .zoom(sourceID: "plannerButton", in: animation)
@@ -228,11 +235,7 @@ struct PlannerConfigurationSheet: View {
     
     private var availableTimeSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("I HAVE")
-                .font(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
-                .tracking(0.5)
+            GlowSectionLabel(text: "I have")
         
             
             // Calendar context hint
@@ -240,89 +243,16 @@ struct PlannerConfigurationSheet: View {
                 calendarHint(freeMinutes: freeMinutes)
             }
             
-            // Digital readout card
-            HStack(spacing: 0) {
-                // Minus button
-                Button {
-                    adjustTime(by: -timeStep)
-                } label: {
-                    Image(systemName: "minus")
-                        .font(.title3)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.white.opacity(availableTimeMinutes <= timeMin ? 0.3 : 0.8))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(availableTimeMinutes <= timeMin)
-                .frame(width: 72, height: 100)
-                
+            HStack {
+                timeButton("minus", label: "Five minutes less", by: -timeStep).disabled(availableTimeMinutes <= timeMin)
                 Spacer()
-                
-                // Center display
-                VStack(spacing: 6) {
-                    Text(formattedTime)
-                        .font(.system(size: 40, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white)
-                        .contentTransition(.numericText())
-                    
-                    PhaseAnimator([0, 1, 2, 3]) { phase in
-                        HStack(spacing: 4) {
-                            // Left chevrons: index 0 is outermost, 3 is closest to text
-                            ForEach(0..<4, id: \.self) { i in
-                                let distance = 3 - i // 3,2,1,0 from text
-                                Image(systemName: "chevron.left")
-                                    .font(.system(size: 7))
-                                    .foregroundStyle(.white.opacity(phase == distance ? 0.7 : 0.15))
-                            }
-                            Text("SLIDE TO ADJUST")
-                                .font(.system(size: 9, weight: .semibold))
-                                .foregroundStyle(.white.opacity(0.4))
-                                .tracking(0.5)
-                            // Right chevrons: index 0 is closest to text, 3 is outermost
-                            ForEach(0..<4, id: \.self) { i in
-                                Image(systemName: "chevron.right")
-                                    .font(.system(size: 7))
-                                    .foregroundStyle(.white.opacity(phase == i ? 0.7 : 0.15))
-                            }
-                        }
-                    } animation: { _ in
-                        .easeInOut(duration: 0.4)
-                    }
-                }
-                
+                Text(formattedTime)
+                    .font(Glow.heading(40)).monospacedDigit()
+                    .contentTransition(.numericText())
                 Spacer()
-                
-                // Plus button
-                Button {
-                    adjustTime(by: timeStep)
-                } label: {
-                    Image(systemName: "plus")
-                        .font(.title3)
-                        .fontWeight(.semibold)
-                        .foregroundStyle(.white.opacity(availableTimeMinutes >= timeMax ? 0.3 : 0.8))
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .disabled(availableTimeMinutes >= timeMax)
-                .frame(width: 72, height: 100)
+                timeButton("plus", label: "Five minutes more", by: timeStep).disabled(availableTimeMinutes >= timeMax)
             }
-            .padding()
-            .background(
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .fill(
-                        LinearGradient(
-                            colors: [
-                                Color(.systemGray5).opacity(0.9),
-                                Color(.systemGray6)
-                            ],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
-                    .environment(\.colorScheme, .dark)
-            )
+            .contentShape(Rectangle())
             .gesture(
                 DragGesture(minimumDistance: 5)
                     .onChanged { value in
@@ -334,11 +264,21 @@ struct PlannerConfigurationSheet: View {
                             adjustTime(by: steps * timeStep)
                         }
                     }
-                    .onEnded { _ in
-                        dragAccumulator = 0
-                    }
+                    .onEnded { _ in dragAccumulator = 0 }
             )
         }
+        .padding(16)
+        .glowCard()
+    }
+
+    private func timeButton(_ symbol: String, label: String, by amount: Int) -> some View {
+        Button { adjustTime(by: amount) } label: {
+            Image(systemName: symbol).font(.system(size: 17, weight: .heavy))
+                .frame(width: 48, height: 48)
+                .background(Glow.paper, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
     }
     
     private var formattedTime: String {
@@ -387,16 +327,12 @@ struct PlannerConfigurationSheet: View {
     
     private var weatherSection: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("The current weather is".uppercased())
-                .font(.caption)
-                .fontWeight(.semibold)
-                .foregroundStyle(.secondary)
-                .tracking(0.5)
+            GlowSectionLabel(text: "Weather")
             
             if let detected = currentWeather {
                 Text("\(detected.displayName) detected from weather data.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Glow.body(12.5))
+                    .foregroundStyle(Glow.inkSoft)
             }
             
             TagFlowLayout(spacing: 8) {
@@ -416,26 +352,25 @@ struct PlannerConfigurationSheet: View {
                         HStack(spacing: 6) {
                             Image(systemName: condition.icon)
                                 .font(.caption)
-                            Text(condition.displayName.uppercased())
-                                .font(.subheadline)
-                                .fontWeight(.semibold)
+                            Text(condition.displayName)
+                                .font(Glow.body(13.5, weight: .bold))
                             if isDetected {
                                 Image(systemName: "location.fill")
                                     .font(.system(size: 8))
                             }
                         }
-                        .foregroundStyle(isSelected ? .white : .primary)
-                        .padding(.horizontal, 16)
-                        .padding(.vertical, 10)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? Color.primary : Color(.systemGray5))
-                        )
+                        .foregroundStyle(isSelected ? Glow.onInk : Glow.ink)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background(isSelected ? Glow.ink : Glow.paper, in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .glowCard()
     }
     
     // MARK: - Themes Section
@@ -443,13 +378,7 @@ struct PlannerConfigurationSheet: View {
     private var themesSection: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Text("SHOW ME")
-                    .font(.caption)
-                    .fontWeight(.semibold)
-                    .foregroundStyle(.secondary)
-                    .tracking(0.5)
-                
-                Spacer()
+                GlowSectionLabel(text: "Themes")
                 
                 if !selectedThemes.isEmpty {
                     Button {
@@ -458,22 +387,16 @@ struct PlannerConfigurationSheet: View {
                         }
                         HapticFeedbackManager.trigger(.light)
                     } label: {
-                        Text("CLEAR")
-                            .font(.caption)
-                            .fontWeight(.semibold)
-                            .foregroundStyle(.secondary)
+                        Text("Clear").font(Glow.body(12, weight: .heavy)).foregroundStyle(Glow.inkSoft)
                     }
                     .buttonStyle(.plain)
                 }
             }
             
-            Text("Themes")
-                .font(.headline)
-            
             if !suggestedThemeKeys.isEmpty {
                 Text("Auto-selected based on current time & weather.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(Glow.body(12.5))
+                    .foregroundStyle(Glow.inkSoft)
             }
             
             TagFlowLayout(spacing: 8) {
@@ -492,42 +415,23 @@ struct PlannerConfigurationSheet: View {
                         }
                         HapticFeedbackManager.trigger(.light)
                     } label: {
-                        HStack(spacing: 8) {
-                            RoundedRectangle(cornerRadius: 4)
-                                .fill(tag.theme.color(for: colorScheme))
-                                .frame(width: 18, height: 18)
-                            
-                            Text(tag.title)
-                                .font(.subheadline)
-                                .fontWeight(.medium)
-                            
-                            if isSuggested && !isSelected {
-                                Image(systemName: "sparkle")
-                                    .font(.system(size: 8))
-                                    .foregroundStyle(tag.theme.color(for: colorScheme))
-                            }
+                        let glow = GlowTheme.infer(tagTitle: tag.title, themeID: tag.themeID, goalTitle: tag.title)
+                        HStack(spacing: 6) {
+                            Image(systemName: isSuggested && !isSelected ? "sparkle" : glow.symbol)
+                                .font(.system(size: 11, weight: .bold))
+                            Text(tag.title).font(Glow.body(13.5, weight: .bold))
                         }
-                        .foregroundStyle(isSelected ? .white : .primary)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                        .background(
-                            Capsule()
-                                .fill(isSelected ? tag.theme.color(for: colorScheme) : Color(.systemGray5))
-                        )
-                        .overlay(
-                            Capsule()
-                                .strokeBorder(
-                                    isSuggested && !isSelected
-                                        ? tag.theme.color(for: colorScheme).opacity(0.4)
-                                        : .clear,
-                                    lineWidth: 1.5
-                                )
-                        )
+                        .foregroundStyle(isSelected ? glow.ink : Glow.ink)
+                        .padding(.horizontal, 13)
+                        .padding(.vertical, 9)
+                        .background(isSelected ? AnyShapeStyle(glow.gradient) : AnyShapeStyle(Glow.paper), in: Capsule())
                     }
                     .buttonStyle(.plain)
                 }
             }
         }
+        .padding(16)
+        .glowCard()
         .onAppear {
             guard !hasAutoSelected else { return }
             hasAutoSelected = true
@@ -551,27 +455,17 @@ struct PlannerConfigurationSheet: View {
             
             onConfirm()
         } label: {
-            HStack {
-                Text("SHOW \(matchingSessionCount) GOALS")
-                    .font(.headline)
-                    .fontWeight(.bold)
-                    .tracking(1)
-                
-                Image(systemName: "arrow.right")
-                    .font(.headline)
-                    .fontWeight(.bold)
-            }
-            .foregroundStyle(.white)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 16)
-            .background(
-                Capsule()
-                    .fill(.primary)
-            )
+            Text("SHOW \(matchingSessionCount) GOAL\(matchingSessionCount == 1 ? "" : "S")")
+                .font(Glow.body(15, weight: .heavy)).tracking(1.2)
+                .foregroundStyle(Glow.onInk)
+                .frame(maxWidth: .infinity)
+                .frame(height: 56)
+                .background(Glow.ink, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
-        .padding(.horizontal, 20)
-        .padding(.bottom, 8)
-        .background(.thinMaterial)
+        .buttonStyle(.plain)
+        .padding(.horizontal, 16)
+        .padding(.vertical, 8)
+        .background(Glow.paper)
     }
     
     // MARK: - Helpers

@@ -109,6 +109,13 @@ public final class ActiveSessionDetails: SessionProgressProvider, Equatable {
         startDate = startDate.addingTimeInterval(offset)
     }
     
+    /// Takes on a state recorded elsewhere: a Live Activity pause or resume, or the
+    /// moment a paused session starts again.
+    public func sync(elapsedTime: TimeInterval, startDate: Date) {
+        self.elapsedTime = elapsedTime
+        self.startDate = startDate
+    }
+
     /// Accumulates elapsed time and resets startDate so the timer can be paused.
     public func accumulateElapsedTime() {
         elapsedTime += Date.now.timeIntervalSince(startDate)
