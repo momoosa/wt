@@ -277,7 +277,7 @@ struct CapacityMeter: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Text("\(Text(everything ? "Your goals ask for " : "Your focus asks for "))\(Text(CapacityModel.format(load)).foregroundStyle(over ? Glow.bad : Glow.good))\(Text(" a week"))")
+            Text("\(Text(everything ? "Your goals need " : "Your priorities need "))\(Text(CapacityModel.format(load)).foregroundStyle(over ? Glow.bad : Glow.good))\(Text(" a week"))")
                 .font(Glow.body(compact ? 13 : 15, weight: .heavy))
             GeometryReader { geo in
                 let maxValue = Double(max(load, free, 1)) * 1.1
@@ -305,7 +305,7 @@ struct CapacityMeter: View {
             }
             .frame(height: 12)
             HStack {
-                Text(over ? "\(CapacityModel.format(load - free)) more than you had" : "\(CapacityModel.format(free - load)) spare for ticking over")
+                Text(over ? "\(CapacityModel.format(load - free)) more than you had" : "\(CapacityModel.format(free - load)) to spare")
                 Spacer()
                 Text("▏" + freeLabel)
             }
@@ -316,7 +316,7 @@ struct CapacityMeter: View {
     }
 }
 
-/// "Focus ▾" pill (README §18.4): ink-filled for Focus, outlined otherwise.
+/// "Priority ▾" pill (README §18.4): ink-filled for Priority, outlined otherwise.
 struct FocusPill: View {
     let state: GoalFocus
     var interactive = true
@@ -340,10 +340,10 @@ extension GoalFocus {
     /// One-line description (README §18.4 / prototype STATE_META).
     var detail: String {
         switch self {
-        case .focus: "Catch-up, nudges, first on Today"
-        case .tickingOver: "Uses spare moments · no catch-up or nudges"
-        case .resting: "Hidden from Today · history kept"
-        case .alwaysOn: "Important goals sit outside focus"
+        case .focus: "First on Today, with reminders and catch-up"
+        case .tickingOver: "Shows up when it fits, no reminders"
+        case .resting: "Hidden from Today, history kept"
+        case .alwaysOn: "Always on Today, whatever else is going on"
         }
     }
 }

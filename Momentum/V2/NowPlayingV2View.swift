@@ -345,7 +345,7 @@ struct NowPlayingV2View: View {
 
             if compact {
                 Text(Self.clock(elapsed))
-                    .font(.system(size: 14, weight: .heavy))
+                    .font(Glow.text(14, weight: .heavy))
                     .monospacedDigit()
                     .tickingNumbers(Int(elapsed))
             } else {
@@ -520,7 +520,7 @@ private struct IntervalSetlist: View {
                             Spacer()
                             Text(timer.currentInterval?.repsTarget.map { NowPlayingV2View.repsLine($0, timer: timer) }
                                  ?? NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining)))
-                                .font(.system(size: 28, weight: .heavy))
+                                .font(Glow.text(28, weight: .heavy))
                                 .monospacedDigit()
                                 .tickingNumbers(timer.currentIsCounter ? timer.currentRepsDone : timer.secondsRemaining)
                         }

@@ -29,7 +29,17 @@ struct IslandToast: Identifiable, Equatable {
         case dayDone(late: Bool)
     }
 
-    enum Action: Equatable { case keepGoing, stop }
+    enum Action: Equatable {
+        case keepGoing, stop, undo
+
+        var title: String {
+            switch self {
+            case .keepGoing: "Keep going"
+            case .stop: "Stop"
+            case .undo: "Undo"
+            }
+        }
+    }
 
     struct DoneChip: Equatable, Identifiable {
         var id: String { title }
@@ -184,7 +194,7 @@ extension CompletionIsland {
             t.line = "Done at \(now.formatted(date: .omitted, time: .shortened))"
             t.sub = "Follow-up alert cancelled"
         } else if case .countPerDay(let n, _)? = status.kind {
-            let done = min(n, Int(session.currentValue.rounded()))
+            let done = min(n, V2Tick.count(in: session))
             t.kind = .count(done: done, total: n)
             t.line = "\(done) of \(n) today"
             t.sub = done >= n ? "All done for today" : nil
@@ -221,7 +231,7 @@ extension CompletionIsland {
                 let start = Calendar.current.date(byAdding: .minute, value: toBed - wind.settings.windowMinutes, to: now) ?? now
                 return "\(lead) Wind-down starts at \(start.formatted(date: .omitted, time: .shortened)) — a good night to read."
             }
-            return "\(lead) Everything else is ticking over — no pressure."
+            return "\(lead) Everything else can wait."
         }()
         return IslandToast(
             kind: .dayDone(late: late),
@@ -235,7 +245,7 @@ extension CompletionIsland {
     func targetReached(_ session: GoalSession) {
         show(IslandToast(kind: .target, eyebrow: session.title,
                          line: "Today’s \(Int((session.unifiedTargetValue / 60).rounded())) min — reached",
-                         sub: "Keep going or stop here", theme: session.glowTheme,
+                         sub: nil, theme: session.glowTheme,
                          goalID: session.goal?.id, sessionID: session.id,
                          actions: [.keepGoing, .stop], duration: 8))
     }
@@ -272,6 +282,7 @@ struct PlannerIsland: View {
                     .transition(.opacity.combined(with: .offset(y: 10)).combined(with: .scale(scale: 0.96, anchor: .bottom)))
             }
         }
+        .dynamicTypeSize(...DynamicTypeSize.xLarge)   // a floating bar: it can't grow with the page
         .frame(maxWidth: .infinity)
         .background {
             ZStack {
@@ -346,15 +357,15 @@ private struct IslandContent: View {
                 disc
                 VStack(alignment: .leading, spacing: 1) {
                     Text(toast.eyebrow)
-                        .font(.system(size: 11, weight: .heavy))
+                        .font(Glow.text(11, weight: .heavy))
                         .foregroundStyle(Glow.inkSoft)
                         .lineLimit(1)
                     Text(toast.line)
-                        .font(.system(size: 15.5, weight: .heavy))
+                        .font(Glow.text(15.5, weight: .heavy))
                         .foregroundStyle(Glow.ink)
                         .lineLimit(2)
                     if let sub = toast.sub {
-                        Text(sub).font(.system(size: 12, weight: .semibold)).foregroundStyle(Glow.inkSoft).lineLimit(1)
+                        Text(sub).font(Glow.text(12, weight: .semibold)).foregroundStyle(Glow.inkSoft).lineLimit(1)
                     }
                     if case .count(let done, let total) = toast.kind {
                         CountDots(done: done, total: total, theme: toast.theme).padding(.top, 5)
@@ -399,8 +410,9 @@ private struct IslandContent: View {
                 Button {
                     island.perform(action)
                 } label: {
-                    Text(action == .stop ? "Stop" : "Keep going")
-                        .font(.system(size: 12.5, weight: .heavy))
+                    Text(action.title)
+                        .lineLimit(1).fixedSize()
+                        .font(Glow.text(12.5, weight: .heavy))
                         // Theme control colours read in both modes; a fixed white pill
                         // with adaptive ink went white-on-white in dark mode.
                         .foregroundStyle(primary ? toast.theme.onControl : Glow.ink)
@@ -528,10 +540,10 @@ private struct DayDoneContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Text(toast.eyebrow).font(.system(size: 10.5, weight: .heavy)).tracking(1.4).opacity(0.9)
-            Text(toast.line).font(.system(size: 26, weight: .heavy)).padding(.top, 4)
+            Text(toast.eyebrow).font(Glow.text(10.5, weight: .heavy)).tracking(1.4).opacity(0.9)
+            Text(toast.line).font(Glow.text(26, weight: .heavy)).padding(.top, 4)
             if let sub = toast.sub {
-                Text(sub).font(.system(size: 13.5, weight: .semibold)).opacity(0.95).padding(.top, 4)
+                Text(sub).font(Glow.text(13.5, weight: .semibold)).opacity(0.95).padding(.top, 4)
                     .fixedSize(horizontal: false, vertical: true)
             }
             ScrollView(.horizontal, showsIndicators: false) {
@@ -542,7 +554,7 @@ private struct DayDoneContent: View {
                                 .font(.system(size: 10, weight: .black))
                                 .frame(width: 20, height: 20)
                                 .background(chip.theme.gradient, in: Circle())
-                            Text(chip.title).font(.system(size: 12, weight: .heavy)).lineLimit(1)
+                            Text(chip.title).font(Glow.text(12, weight: .heavy)).lineLimit(1)
                         }
                         .foregroundStyle(chip.theme.ink)
                         .padding(.leading, 5).padding(.trailing, 10).padding(.vertical, 5)
@@ -557,7 +569,7 @@ private struct DayDoneContent: View {
             HStack(spacing: 8) {
                 Button { island.dismiss() } label: {
                     Text("Nice")
-                        .font(.system(size: 13.5, weight: .heavy))
+                        .font(Glow.text(13.5, weight: .heavy))
                         // White on the sunset gradient in both modes, so the text stays dark.
                         .foregroundStyle(Color(glowHex: 0x1C1C1E))
                         .frame(maxWidth: .infinity).padding(.vertical, 11)

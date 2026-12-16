@@ -87,7 +87,7 @@ struct GoalsTabV2: View {
                 focus.set(state, for: goal.id, seed: active)
                 stateSheetGoal = nil
             }
-            .presentationDetents([.height(340)])
+            .presentationDetents([.height(390)])
             .presentationDragIndicator(.visible)
         }
         .task {
@@ -322,7 +322,7 @@ struct GoalsTabV2: View {
 
             if open {
                 ForEach(list, id: \.id) { goal in
-                    goalRow(goal, state: state, status: statuses[goal.id] ?? goal.cardStatus())
+                    goalRow(goal, state: state, status: statuses[goal.id] ?? goal.cardStatus(), showsState: false)
                 }
             }
         }
@@ -332,24 +332,26 @@ struct GoalsTabV2: View {
         .glowCard(radius: 18)
     }
 
-    private func goalRow(_ goal: Goal, state: GoalFocus, status: GoalCardStatus) -> some View {
+    /// Priority is the normal state, so only the other two are labelled, and not under
+    /// a heading that already says it.
+    private func goalRow(_ goal: Goal, state: GoalFocus, status: GoalCardStatus, showsState: Bool = true) -> some View {
         let session = todaySessions.first { $0.goal?.id == goal.id }
         let progress: String = switch state {
-        case .alwaysOn, .focus: status.line + ((goal.intervalLists?.isEmpty == false) ? " · intervals" : "")
+        case .alwaysOn, .focus: status.line + ((goal.intervalLists?.isEmpty == false && !status.isBehind) ? " · intervals" : "")
         case .tickingOver: goal.isOpportunistic ? "\(goal.tickingOverLine()) · when it fits" : goal.tickingOverLine()
-        case .resting: "Paused · last \(goal.daysSinceLastSession())d ago"
+        case .resting: "Last: \(goal.daysSinceLastSession())d ago"
         }
         return HStack(spacing: 12) {
             GlowGlyphTile(symbol: goal.glowSymbol, theme: goal.glowTheme, size: 38)
             VStack(alignment: .leading, spacing: 5) {
                 Text(goal.title).font(Glow.heading(15)).lineLimit(2)
-                HStack(spacing: 6) {
+                FittingRow {
                     if state == .alwaysOn {
-                        FocusPill(state: .alwaysOn, interactive: false)
-                    } else {
+                        if showsState { FocusPill(state: .alwaysOn, interactive: false) }
+                    } else if state != .focus, showsState {
                         Button { stateSheetGoal = goal } label: { FocusPill(state: state) }
                             .buttonStyle(.plain)
-                            .accessibilityLabel("\(state.label). Change focus")
+                            .accessibilityLabel("\(state.label). Change priority")
                     }
                     Text(progress).font(Glow.body(12)).foregroundStyle(Glow.inkSoft).lineLimit(1)
                     if state == .focus && status.isBehind {
@@ -378,6 +380,9 @@ struct GoalsTabV2: View {
         .contentShape(Rectangle())
         .onTapGesture { if let session { onOpen(session) } }
         .contextMenu {
+            if state != .alwaysOn {
+                Button("Change priority", systemImage: "flag") { stateSheetGoal = goal }
+            }
             Button("Archive", systemImage: "archivebox") { setArchived(goal, true) }
                 .disabled(session?.id == activeSessionID)
             Button("Delete", systemImage: "trash", role: .destructive) { goalToDelete = goal }
@@ -587,9 +592,9 @@ struct FlowLayoutV2: Layout {
 }
 
 
-// MARK: - Focus state sheet (README §18.4)
+// MARK: - Priority sheet (README §18.4)
 
-/// Three options, each showing the resulting weekly focus load.
+/// How much a goal matters right now, and what that asks of the week.
 struct FocusStateSheet: View {
     let goal: Goal
     let goals: [Goal]
@@ -601,11 +606,14 @@ struct FocusStateSheet: View {
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 10) {
                 GlowGlyphTile(symbol: goal.glowSymbol, theme: goal.glowTheme, size: 34)
-                Text(goal.title).font(Glow.heading(17)).lineLimit(1)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(goal.title).font(Glow.body(13, weight: .bold)).foregroundStyle(Glow.inkSoft).lineLimit(1)
+                    Text("How much does this matter right now?").font(Glow.heading(17))
+                        .lineLimit(1).minimumScaleFactor(0.8)
+                }
             }
             .padding(.bottom, 6)
             ForEach([GoalFocus.focus, .tickingOver, .resting], id: \.self) { state in
-                let preview = load(if: state)
                 Button { onPick(state) } label: {
                     HStack(spacing: 10) {
                         VStack(alignment: .leading, spacing: 1) {
@@ -613,9 +621,10 @@ struct FocusStateSheet: View {
                             Text(state.detail).font(Glow.body(12, weight: .regular)).foregroundStyle(Glow.inkSoft)
                         }
                         Spacer()
-                        Text("\(CapacityModel.format(preview))/wk")
-                            .font(Glow.body(12, weight: .heavy))
-                            .foregroundStyle(preview > freeMinutes ? Glow.bad : Glow.good)
+                        if current == state {
+                            Image(systemName: "checkmark").font(.system(size: 14, weight: .heavy))
+                                .foregroundStyle(goal.glowTheme.accent)
+                        }
                     }
                     .padding(12)
                     .background(current == state ? goal.glowTheme.tint : Glow.card,
@@ -624,17 +633,26 @@ struct FocusStateSheet: View {
                 .buttonStyle(.plain)
                 .accessibilityAddTraits(current == state ? .isSelected : [])
             }
+            if let effect {
+                Text(effect).font(Glow.body(12.5)).foregroundStyle(Glow.inkSoft)
+                    .padding(.horizontal, 4).padding(.top, 4)
+            }
         }
+        .foregroundStyle(Glow.ink)
         .padding(18)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(Glow.paper.ignoresSafeArea())
     }
 
-    /// The focus load if this goal moved to `state`.
-    private func load(if state: GoalFocus) -> Int {
-        var states = Dictionary(goals.map { ($0.id, $0.focusState) }, uniquingKeysWith: { a, _ in a })
-        states[goal.id] = state
-        return CapacityModel.load(goals, states: states)
+    /// What moving it would do to the week. Nothing for goals with no weekly time.
+    private var effect: String? {
+        let minutes = goal.weeklyTargetMinutes
+        guard minutes > 0 else { return nil }
+        let time = CapacityModel.format(minutes)
+        if goal.focusState == .focus { return "Moving it out of Priority frees up \(time) a week." }
+        let total = CapacityModel.load(goals) + minutes
+        return "Making it a priority adds \(time) a week."
+            + (total > freeMinutes ? " That's \(CapacityModel.format(total - freeMinutes)) more than you have." : "")
     }
 }
 
@@ -645,7 +663,7 @@ enum GoalSort: String, CaseIterable, Identifiable {
 
     var label: String {
         switch self {
-        case .focus: "Focus"
+        case .focus: "Priority"
         case .theme: "Theme"
         case .alphabetical: "A–Z"
         }
@@ -653,7 +671,7 @@ enum GoalSort: String, CaseIterable, Identifiable {
 
     var symbol: String {
         switch self {
-        case .focus: "scope"
+        case .focus: "flag"
         case .theme: "circle.grid.2x2"
         case .alphabetical: "textformat"
         }

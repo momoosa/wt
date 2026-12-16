@@ -111,7 +111,8 @@ struct GoalSessionDetailView: View {
     }
     
     var tintColor: Color {
-        themePreset.color(for: colorScheme)
+        if Surface.isV2 { return goal.glowTheme.accent }
+        return themePreset.color(for: colorScheme)
     }
     
     var textColor: Color {
@@ -456,7 +457,7 @@ struct GoalSessionDetailView: View {
                 }
             }
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Surface.page)
         .navigationTitle("Details")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -590,7 +591,7 @@ struct GoalSessionDetailView: View {
                                 .padding(.vertical, 10)
                                 .background(
                                     Capsule()
-                                        .fill(selectedTab == tab ? tintColor : Color(.systemGray5))
+                                        .fill(selectedTab == tab ? tintColor : Surface.track)
                                 )
                                 .animation(.easeInOut(duration: 0.25), value: selectedTab)
                         }
@@ -775,7 +776,7 @@ struct GoalSessionDetailView: View {
                 .padding(16)
                 .background(
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(Surface.card)
                 )
                 
                 // Footer
@@ -795,7 +796,7 @@ struct GoalSessionDetailView: View {
                     .padding(16)
                     .background(
                         RoundedRectangle(cornerRadius: 14)
-                            .fill(Color(.secondarySystemGroupedBackground))
+                            .fill(Surface.card)
                     )
                 }
             } else {
@@ -972,7 +973,7 @@ struct GoalSessionDetailView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 14)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1014,7 +1015,7 @@ struct GoalSessionDetailView: View {
                 .padding(16)
                 .background(
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(Surface.card)
                 )
             }
             
@@ -1036,7 +1037,7 @@ struct GoalSessionDetailView: View {
                 ForEach(data) { day in
                     VStack(spacing: 4) {
                         RoundedRectangle(cornerRadius: 4)
-                            .fill(day.minutes > 0 ? tintColor : Color(.systemGray5))
+                            .fill(day.minutes > 0 ? tintColor : Surface.track)
                             .frame(height: max(4, CGFloat(day.minutes / maxVal) * 100))
                         
                         Text(day.weekdayShort)
@@ -1050,7 +1051,7 @@ struct GoalSessionDetailView: View {
             .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(Surface.card)
             )
         }
     }
@@ -1079,7 +1080,7 @@ struct GoalSessionDetailView: View {
                 .padding(16)
                 .background(
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(Surface.card)
                 )
             }
             
@@ -1106,7 +1107,7 @@ struct GoalSessionDetailView: View {
                 .padding(16)
                 .background(
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(Surface.card)
                 )
             }
         }
@@ -1134,7 +1135,7 @@ struct GoalSessionDetailView: View {
                     ForEach(0..<7, id: \.self) { dayIndex in
                         let minutes = weekIndex < grid.count && dayIndex < grid[weekIndex].count ? grid[weekIndex][dayIndex] : 0
                         RoundedRectangle(cornerRadius: 3)
-                            .fill(minutes > 0 ? tintColor.opacity(min(0.3 + (minutes / 60.0) * 0.7, 1.0)) : Color(.systemGray5))
+                            .fill(minutes > 0 ? tintColor.opacity(min(0.3 + (minutes / 60.0) * 0.7, 1.0)) : Surface.track)
                             .frame(height: 16)
                     }
                 }
@@ -1143,7 +1144,7 @@ struct GoalSessionDetailView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1165,7 +1166,7 @@ struct GoalSessionDetailView: View {
         .padding(12)
         .background(
             RoundedRectangle(cornerRadius: 12)
-                .fill(Color(.tertiarySystemGroupedBackground))
+                .fill(Surface.inset)
         )
     }
     
@@ -1184,7 +1185,7 @@ struct GoalSessionDetailView: View {
                 ForEach(data) { day in
                     VStack(spacing: 4) {
                         Circle()
-                            .fill(day.minutes > 0 ? tintColor : Color(.systemGray5))
+                            .fill(day.minutes > 0 ? tintColor : Surface.track)
                             .frame(width: 28, height: 28)
                             .overlay {
                                 if day.minutes > 0 && day.dailyGoal > 0 && day.minutes >= day.dailyGoal {
@@ -1204,7 +1205,7 @@ struct GoalSessionDetailView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1317,7 +1318,7 @@ struct GoalSessionDetailView: View {
             .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(Surface.card)
             )
         }
     }
@@ -1351,7 +1352,7 @@ struct GoalSessionDetailView: View {
                         .foregroundStyle(.secondary)
                         .padding(.horizontal, 8)
                         .padding(.vertical, 4)
-                        .background(Color(.systemGray5))
+                        .background(Surface.track)
                         .clipShape(Capsule())
                 }
             }
@@ -1426,10 +1427,11 @@ struct GoalSessionDetailView: View {
                 .buttonStyle(.plain)
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1503,7 +1505,7 @@ struct GoalSessionDetailView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1537,7 +1539,7 @@ struct GoalSessionDetailView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1591,7 +1593,7 @@ struct GoalSessionDetailView: View {
         .padding(16)
         .background(
             RoundedRectangle(cornerRadius: 16)
-                .fill(Color(.secondarySystemGroupedBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1707,7 +1709,7 @@ struct GoalSessionDetailView: View {
             .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(Surface.card)
             )
             .sheet(isPresented: $showingRemindersLinkSheet) {
                 RemindersListLinkSheet(goal: goal, session: session)
@@ -1740,7 +1742,7 @@ struct GoalSessionDetailView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .background(
                     RoundedRectangle(cornerRadius: 16)
-                        .fill(Color(.secondarySystemGroupedBackground))
+                        .fill(Surface.card)
                 )
                 .sheet(isPresented: $showingRemindersLinkSheet) {
                     RemindersListLinkSheet(goal: goal, session: session)
@@ -1920,7 +1922,7 @@ struct GoalSessionDetailView: View {
                         .padding(12)
                         .background(
                             RoundedRectangle(cornerRadius: 14)
-                                .fill(Color(.tertiarySystemGroupedBackground))
+                                .fill(Surface.inset)
                         )
                     }
                     .buttonStyle(.plain)
@@ -1929,7 +1931,7 @@ struct GoalSessionDetailView: View {
             .padding(16)
             .background(
                 RoundedRectangle(cornerRadius: 16)
-                    .fill(Color(.secondarySystemGroupedBackground))
+                    .fill(Surface.card)
             )
         }
     }
@@ -2151,7 +2153,7 @@ private struct GoalSessionHeroCardPreview: View {
             .padding(.horizontal, 16)
             .padding(.top, 20)
         }
-        .background(Color(.systemGroupedBackground))
+        .background(Surface.page)
         .environment(store)
         .modelContainer(container)
     }

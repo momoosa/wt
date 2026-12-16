@@ -207,7 +207,7 @@ struct GoalPackV2View: View {
                 .font(Glow.body(15, weight: .heavy)).tracking(1.2)
                 .foregroundStyle(Glow.onInk)
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
+                .frame(minHeight: 56)
                 .background(toAdd.isEmpty ? Glow.inkDim : Glow.ink, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
                 .contentTransition(.numericText())
         }

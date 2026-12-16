@@ -29,126 +29,75 @@ struct MomentumComplication: Widget {
 
 struct ComplicationEntry: TimelineEntry {
     let date: Date
-    let activeTimerTitle: String?
-    let activeTimerElapsed: TimeInterval?
-    let activeTimerTarget: TimeInterval?
-    let dailyProgressPercent: Double
-    let totalMinutesLogged: Int
+    let state: WatchState?
+
+    var items: [WidgetTodaySnapshot.Item] {
+        guard let today = state?.today, today.dayID == date.yearMonthDayID(with: .current) else { return [] }
+        return today.items
+    }
+    var doneFraction: Double {
+        let done = items.isEmpty ? 0 : state?.today?.doneCount ?? 0
+        return items.isEmpty ? 0 : Double(done) / Double(done + items.count)
+    }
 }
 
+/// Reads what the iPhone last sent; the watch app reloads it whenever that changes.
 struct Provider: TimelineProvider {
-    func placeholder(in context: Context) -> ComplicationEntry {
-        ComplicationEntry(
-            date: Date(),
-            activeTimerTitle: "Reading",
-            activeTimerElapsed: 1800,
-            activeTimerTarget: 3600,
-            dailyProgressPercent: 0.65,
-            totalMinutesLogged: 120
-        )
-    }
-    
+    func placeholder(in context: Context) -> ComplicationEntry { ComplicationEntry(date: .now, state: nil) }
+
     func getSnapshot(in context: Context, completion: @escaping (ComplicationEntry) -> Void) {
-        let entry = placeholder(in: context)
-        completion(entry)
+        completion(ComplicationEntry(date: .now, state: WatchState.load()))
     }
-    
+
     func getTimeline(in context: Context, completion: @escaping (Timeline<ComplicationEntry>) -> Void) {
-        // Get active timer state from WatchConnectivityManager
-        let connectivityManager = WatchConnectivityManager.shared
-        let timerState = connectivityManager.activeTimerState
-        
-        // Calculate daily progress
-        // TODO: Fetch actual data from SwiftData
-        let dailyProgress = 0.0
-        let totalMinutes = 0
-        
-        let entry = ComplicationEntry(
-            date: Date(),
-            activeTimerTitle: timerState?.goalTitle,
-            activeTimerElapsed: timerState?.elapsedTime,
-            activeTimerTarget: timerState?.dailyTarget,
-            dailyProgressPercent: dailyProgress,
-            totalMinutesLogged: totalMinutes
-        )
-        
-        // Update every minute when timer is active, otherwise every hour
-        let updateInterval: TimeInterval = timerState != nil ? 60 : 3600
-        let nextUpdate = Date().addingTimeInterval(updateInterval)
-        
-        let timeline = Timeline(entries: [entry], policy: .after(nextUpdate))
-        completion(timeline)
+        let state = WatchState.load(), now = Date.now
+        // The clock draws itself; the ring needs an entry every few minutes.
+        let running = state?.timer?.startedAt != nil
+        let entries = (0..<(running ? 12 : 1)).map { ComplicationEntry(date: now.addingTimeInterval(Double($0) * 300), state: state) }
+        completion(Timeline(entries: entries, policy: .after(now.addingTimeInterval(3600))))
     }
 }
 
 struct ComplicationEntryView: View {
-    @Environment(\.widgetFamily) var family
-    var entry: ComplicationEntry
-    
+    @Environment(\.widgetFamily) private var family
+    let entry: ComplicationEntry
+
+    private var timer: WatchState.Timer? { entry.state?.timer }
+
     var body: some View {
         switch family {
-        case .accessoryCircular:
-            circularComplication
-        case .accessoryRectangular:
-            rectangularComplication
-        case .accessoryInline:
-            inlineComplication
-        default:
-            EmptyView()
+        case .accessoryRectangular: rectangular
+        case .accessoryInline: Text(timer.map(\.title) ?? entry.items.first?.title ?? "Momentum")
+        default: circular
         }
     }
-    
-    private var circularComplication: some View {
-        ZStack {
-            // Progress ring
-            Circle()
-                .stroke(Color.gray.opacity(0.3), lineWidth: 4)
-            
-            if let elapsed = entry.activeTimerElapsed,
-               let target = entry.activeTimerTarget {
-                Circle()
-                    .trim(from: 0, to: elapsed / target)
-                    .stroke(Color.green, style: StrokeStyle(lineWidth: 4, lineCap: .round))
-                    .rotationEffect(.degrees(-90))
-                
-                Text("\(Int(elapsed / 60))m")
-                    .font(.system(size: 14, weight: .semibold))
-            } else {
-                Text("\(Int(entry.dailyProgressPercent * 100))%")
-                    .font(.system(size: 16, weight: .bold))
-            }
+
+    private var circular: some View {
+        Gauge(value: timer?.fraction(at: entry.date) ?? entry.doneFraction) {
+            Image(systemName: timer?.symbol ?? "sun.max.fill")
+        } currentValueLabel: {
+            Image(systemName: timer?.symbol ?? entry.items.first?.symbol ?? "checkmark")
         }
+        .gaugeStyle(.accessoryCircularCapacity)
     }
-    
-    private var rectangularComplication: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            if let title = entry.activeTimerTitle {
-                Text(title)
-                    .font(.headline)
-                    .lineLimit(1)
-                
-                if let elapsed = entry.activeTimerElapsed {
-                    Text("\(Int(elapsed / 60)) min")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
+
+    private var rectangular: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            if let timer {
+                Text(timer.title).font(.headline).lineLimit(1)
+                if let start = timer.clockStart {
+                    Text(timerInterval: start...Date.distantFuture, countsDown: false).monospacedDigit()
+                } else {
+                    Text("Paused").foregroundStyle(.secondary)
                 }
+            } else if let next = entry.items.first {
+                Text(next.title).font(.headline).lineLimit(1)
+                Text(next.line).font(.caption).foregroundStyle(.secondary).lineLimit(1)
             } else {
-                Text("Momentum")
-                    .font(.headline)
-                
-                Text("\(entry.totalMinutesLogged) min today")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                Text("Momentum").font(.headline)
+                Text("Nothing waiting").font(.caption).foregroundStyle(.secondary)
             }
         }
-    }
-    
-    private var inlineComplication: some View {
-        if let title = entry.activeTimerTitle,
-           let elapsed = entry.activeTimerElapsed {
-            Text("\(title): \(Int(elapsed / 60))m")
-        } else {
-            Text("Momentum: \(entry.totalMinutesLogged)m")
-        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }

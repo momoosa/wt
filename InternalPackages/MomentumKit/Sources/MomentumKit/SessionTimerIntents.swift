@@ -121,110 +121,30 @@ public struct ToggleTimerIntent: AppIntent {
     
     @MainActor
     public func perform() async throws -> some IntentResult {
-        print("🎯 ToggleTimerIntent: Starting for session \(sessionID)")
+        guard let store = SessionTimerStore() else { throw IntentError.containerError }
         
-        let appGroupIdentifier = "group.com.moosa.momentum.ios"
-        
-        // Check if timer is currently running by reading from UserDefaults
-        guard let defaults = UserDefaults(suiteName: appGroupIdentifier) else {
-            print("❌ Intent: Failed to access UserDefaults for app group")
-            throw IntentError.containerError
-        }
-        
-        let activeSessionIDKey = "ActiveSessionIDV1"
-        let activeSessionStartDateKey = "ActiveSessionStartDateV1"
-        let activeSessionElapsedTimeKey = "ActiveSessionElapsedTimeV1"
-        let pausedSessionIDKey = "PausedSessionIDV1"
-        
-        let currentActiveSessionID = defaults.string(forKey: activeSessionIDKey)
-        let pausedSessionID = defaults.string(forKey: pausedSessionIDKey)
-        let isCurrentlyPaused = pausedSessionID == sessionID
-        // A pause made in the app keeps the active ID, so paused wins.
-        let isCurrentlyActive = currentActiveSessionID == sessionID && !isCurrentlyPaused
-        
-        print("📊 Intent: Current active session: \(currentActiveSessionID ?? "none"), paused: \(pausedSessionID ?? "none"), target: \(sessionID)")
-        
-        if isCurrentlyActive || isCurrentlyPaused {
-            // Mark session as stopped - the app will handle creating the historical session
-            print("⏹️ Intent: Marking session as stopped (app will create historical session)")
-            
-            // Get the current elapsed time before clearing anything
-            let currentElapsed = defaults.double(forKey: activeSessionElapsedTimeKey)
-            print("🔍 Intent: Current elapsed time in UserDefaults: \(currentElapsed)s")
-            
-            // If currently active (not paused), calculate and update the elapsed time
-            if isCurrentlyActive {
-                let startTimeInterval = defaults.double(forKey: activeSessionStartDateKey)
-                if startTimeInterval > 0 {
-                    let startDate = Date(timeIntervalSince1970: startTimeInterval)
-                    let duration = Date().timeIntervalSince(startDate)
-                    let totalElapsed = currentElapsed + duration
-                    defaults.set(totalElapsed, forKey: activeSessionElapsedTimeKey)
-                    print("🔍 Intent: Updated elapsed time to \(totalElapsed)s (was \(currentElapsed)s)")
-                }
-            }
-            
-            // Set a flag indicating the session should be stopped and saved
-            defaults.set(sessionID, forKey: "StoppedSessionIDV1")
-            
-            // Clear timer state (including paused state)
-            defaults.removeObject(forKey: activeSessionIDKey)
-            defaults.removeObject(forKey: activeSessionStartDateKey)
-            defaults.removeObject(forKey: pausedSessionIDKey)
-            // Keep elapsed time so app can create historical session
-            
-            // Force synchronization of UserDefaults
-            defaults.synchronize()
-            
-            print("✅ Intent: Session marked as stopped with elapsed time \(defaults.double(forKey: activeSessionElapsedTimeKey))s, app will finalize")
-            
-            // End Live Activity
+        if store.currentSessionID == sessionID {
+            // Stop. The app logs the time, now if it's running or when it next opens.
+            store.stop()
             #if canImport(ActivityKit)
             await endLiveActivity(sessionID: sessionID)
             #endif
-            
-            // Notify the app to check for external changes
-            NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
-            
         } else {
-            // Start the timer
-            print("▶️ Intent: Starting timer for session \(sessionID)")
-            
-            // Stop any existing timer first
-            if let existingSessionID = currentActiveSessionID {
-                print("⚠️ Intent: Stopping existing timer for session \(existingSessionID)")
-                defaults.removeObject(forKey: activeSessionIDKey)
-                defaults.removeObject(forKey: activeSessionStartDateKey)
-                defaults.removeObject(forKey: activeSessionElapsedTimeKey)
-            }
-            
-            // Fetch the session's current elapsed time from SwiftData
-            let elapsedTime = await fetchSessionElapsedTime(sessionID: sessionID, appGroupIdentifier: appGroupIdentifier)
-            
-            let startDate = Date()
-            defaults.set(sessionID, forKey: activeSessionIDKey)
-            defaults.set(startDate.timeIntervalSince1970, forKey: activeSessionStartDateKey)
-            defaults.set(elapsedTime, forKey: activeSessionElapsedTimeKey)
-            
-            // Force synchronization of UserDefaults
-            defaults.synchronize()
-            
-            print("✅ Intent: Timer started at \(startDate)")
-            
-            // Start Live Activity (App Intents CAN create Live Activities)
+            let logged = await fetchSessionElapsedTime(sessionID: sessionID, appGroupIdentifier: SessionTimerStore.appGroup)
+            store.start(sessionID, logged: logged)
             #if canImport(ActivityKit)
-            await startLiveActivity(sessionID: sessionID, dayID: dayID, elapsedTime: elapsedTime, appGroupIdentifier: appGroupIdentifier)
+            await startLiveActivity(sessionID: sessionID, dayID: dayID, elapsedTime: store.elapsed,
+                                    appGroupIdentifier: SessionTimerStore.appGroup)
             #endif
-            
-            // Notify the app (if it's running) to sync the session
-            NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
-            
-            print("🔔 Intent: Notified main app of timer start")
         }
+        
+        // Lets the app catch up straight away when this runs in its process.
+        NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
         
         // Give UserDefaults a moment to sync, then reload widgets
         try? await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
         WidgetCenter.shared.reloadAllTimelines()
+        SessionControl.reload()
         
         return .result()
     }
@@ -232,6 +152,7 @@ public struct ToggleTimerIntent: AppIntent {
     enum IntentError: Error, CustomLocalizedStringResourceConvertible {
         case containerError
         case invalidTimerState
+        case nothingToStart
         
         var localizedStringResource: LocalizedStringResource {
             switch self {
@@ -239,6 +160,8 @@ public struct ToggleTimerIntent: AppIntent {
                 return "Failed to access shared data"
             case .invalidTimerState:
                 return "Timer state is invalid"
+            case .nothingToStart:
+                return "Nothing to start. Open Momentum to add a goal."
             }
         }
     }
@@ -421,6 +344,7 @@ public struct PauseResumeTimerIntent: LiveActivityIntent {
         // Reload widgets
         try? await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
         WidgetCenter.shared.reloadAllTimelines()
+        SessionControl.reload()
         
         return .result()
     }
@@ -530,8 +454,41 @@ public struct PauseResumeTimerIntent: AppIntent {
         #if canImport(WidgetKit)
         try? await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
         WidgetCenter.shared.reloadAllTimelines()
+        SessionControl.reload()
         #endif
         
+        return .result()
+    }
+}
+#endif
+
+// MARK: - Control Center
+
+#if os(iOS)
+/// The Control Center, Lock Screen and Action button control: starts Today's top pick,
+/// or stops whatever is running. Runs in the app's process.
+public struct SessionControlIntent: SetValueIntent, LiveActivityIntent {
+    public static let title: LocalizedStringResource = "Start or Stop Session"
+    public static let description = IntentDescription("Starts your top goal, or stops the session that's running")
+    public static let isDiscoverable = false
+
+    @Parameter(title: "Running") public var value: Bool
+
+    public init() {}
+
+    @MainActor
+    public func perform() async throws -> some IntentResult {
+        defer { SessionControl.reload() }
+        guard let store = SessionTimerStore() else { throw ToggleTimerIntent.IntentError.containerError }
+        // Already as asked, e.g. tapped twice.
+        guard value != (store.currentSessionID != nil) else { return .result() }
+        if let running = store.currentSessionID {
+            _ = try await ToggleTimerIntent(sessionID: running, dayID: "").perform()
+        } else if let next = SessionControl.nextSession?() {
+            _ = try await ToggleTimerIntent(sessionID: next.sessionID, dayID: next.dayID).perform()
+        } else {
+            throw ToggleTimerIntent.IntentError.nothingToStart
+        }
         return .result()
     }
 }

@@ -133,6 +133,7 @@ struct CalendarSettingsView: View {
                 Text("Privacy")
             }
         }
+        .sharedForm()
         .navigationTitle("Calendar Integration")
         .sheet(isPresented: $showingAvailabilitySummary) {
             NavigationStack {

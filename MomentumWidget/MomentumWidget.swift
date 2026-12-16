@@ -690,7 +690,9 @@ struct MomentumWidget: Widget {
 
     var body: some WidgetConfiguration {
         AppIntentConfiguration(kind: kind, intent: ConfigurationAppIntent.self, provider: Provider()) { entry in
+            // Fixed sizes: the layout fills the widget exactly.
             MomentumWidgetEntryView(entry: entry)
+                .dynamicTypeSize(.large)
         }
         .configurationDisplayName("Momentum")
         .description("What's next today, in the order Today shows it.")

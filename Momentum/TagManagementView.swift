@@ -101,6 +101,7 @@ struct TagManagementView: View {
                 }
             }
         }
+        .sharedForm()
         .navigationTitle("Tags")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

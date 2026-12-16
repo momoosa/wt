@@ -1,4 +1,5 @@
 import SwiftUI
+import StoreKit
 import EventKit
 import MomentumKit
 
@@ -181,110 +182,90 @@ struct FeaturedSuggestionsGrid: View {
 
 struct PremiumPaywallSheet: View {
     @Environment(\.dismiss) private var dismiss
-    private var subscriptionManager = SubscriptionManager.shared
+    @State private var hasProducts: Bool?
+    @State private var isPending = false
     
+    /// Only what Pro really unlocks.
     private let features = [
-        ("checklist", "Reminders Import", "Turn reminders into time-tracked goals"),
-        ("cloud.sun.fill", "Weather-Based Visibility", "Show goals based on weather conditions"),
-        ("figure.pool.swim", "Specialized HealthKit", "Cycling, swimming, sleep & mindfulness"),
-        ("hourglass", "Screen Time Goals", "Set limits on daily app usage"),
-        ("chart.bar.fill", "Advanced Analytics", "Detailed progress insights & trends"),
-        ("infinity", "Unlimited Goals", "Create more than 5 active goals"),
-        ("sparkles", "Unlimited AI Planner", "Unlimited smart planning sessions"),
+        ("chart.bar.fill", "Detailed progress", "Why now, this week and consistency for every goal"),
+        ("checklist", "Reminders", "Turn reminders into goals and link a list to one"),
+        ("hourglass", "Screen-time goals", "Set limits on daily app use"),
+        ("figure.pool.swim", "More from Health", "Cycling, swimming, sleep and mindfulness"),
+        ("cloud.sun.fill", "Weather", "Show goals only in the right weather"),
     ]
     
     var body: some View {
         NavigationStack {
-            VStack(spacing: 0) {
-                Spacer()
-                
-                // Crown icon
-                Image(systemName: "crown.fill")
-                    .font(.system(size: 52))
-                    .foregroundStyle(
-                        LinearGradient(
-                            colors: [.yellow, .orange],
-                            startPoint: .topLeading,
-                            endPoint: .bottomTrailing
-                        )
-                    )
-                    .padding(.bottom, 16)
-                
-                Text("Momentum Pro")
-                    .font(.title)
-                    .fontWeight(.bold)
-                
-                Text("Unlock the full experience")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.bottom, 32)
-                
-                // Feature list
-                VStack(alignment: .leading, spacing: 16) {
-                    ForEach(features, id: \.0) { icon, title, subtitle in
-                        HStack(spacing: 14) {
-                            Image(systemName: icon)
-                                .font(.body)
-                                .foregroundStyle(.orange)
-                                .frame(width: 28)
-                            
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(title)
-                                    .font(.subheadline)
-                                    .fontWeight(.semibold)
-                                Text(subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
+            Group {
+                switch hasProducts {
+                case nil:
+                    ProgressView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                case true?:
+                    SubscriptionStoreView(productIDs: ProProduct.all) { marketing }
+                        .subscriptionStoreControlStyle(.prominentPicker)
+                        .storeButton(.visible, for: .restorePurchases)
+                case false?:
+                    ScrollView {
+                        marketing
+                        Text("Momentum Pro isn't available right now. Please try again later.")
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
+                            .padding(24)
                     }
                 }
-                .padding(.horizontal, 32)
-                
-                Spacer()
-                
-                // Price + Buy button
-                VStack(spacing: 12) {
-                    Text("$4.99 / month")
-                        .font(.title3)
-                        .fontWeight(.bold)
-                    
-                    Button {
-                        subscriptionManager.isSubscribed = true
-                        dismiss()
-                    } label: {
-                        Text("Subscribe")
-                            .font(.headline)
-                            .foregroundStyle(.white)
-                            .frame(maxWidth: .infinity)
-                            .padding(.vertical, 16)
-                            .background(
-                                LinearGradient(
-                                    colors: [.orange, .yellow],
-                                    startPoint: .leading,
-                                    endPoint: .trailing
-                                )
-                            )
-                            .clipShape(RoundedRectangle(cornerRadius: 16))
-                    }
-                    
-                    Button("Restore Purchase") {
-                        subscriptionManager.isSubscribed = true
-                        dismiss()
-                    }
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                }
-                .padding(.horizontal, 24)
-                .padding(.bottom, 24)
             }
+            .background(Glow.paper.ignoresSafeArea())
+            .tint(Glow.good)
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
-                    Button("Close") {
-                        dismiss()
-                    }
+                    Button("Close") { dismiss() }
                 }
             }
         }
+        .task {
+            let products = try? await Product.products(for: ProProduct.all)
+            hasProducts = !(products ?? []).isEmpty
+        }
+        .onInAppPurchaseCompletion { _, result in
+            guard case .success(let purchase) = result else { return }
+            switch purchase {
+            case .success(let verification): await SubscriptionManager.shared.complete(verification)
+            case .pending: isPending = true
+            default: break
+            }
+        }
+        // Also covers Restore, which finishes without a purchase.
+        .onChange(of: SubscriptionManager.shared.isSubscribed) { _, subscribed in
+            if subscribed { dismiss() }
+        }
+        .alert("Waiting for approval", isPresented: $isPending) {
+            Button("OK") { dismiss() }
+        } message: {
+            Text("Pro unlocks as soon as the purchase is approved.")
+        }
+    }
+    
+    private var marketing: some View {
+        VStack(spacing: 24) {
+            VStack(spacing: 6) {
+                Text("Momentum Pro").font(.largeTitle.weight(.heavy)).foregroundStyle(Glow.ink)
+                Text("More ways to see and shape your goals").font(.subheadline).foregroundStyle(Glow.inkSoft)
+            }
+            VStack(alignment: .leading, spacing: 16) {
+                ForEach(features, id: \.0) { icon, title, subtitle in
+                    HStack(spacing: 14) {
+                        Image(systemName: icon).font(.body.weight(.bold)).foregroundStyle(Glow.accent).frame(width: 30)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(title).font(.subheadline.weight(.heavy)).foregroundStyle(Glow.ink)
+                            Text(subtitle).font(.caption.weight(.medium)).foregroundStyle(Glow.inkSoft)
+                        }
+                    }
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .glowCard()
+        }
+        .padding(20)
     }
 }

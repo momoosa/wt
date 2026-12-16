@@ -157,7 +157,7 @@ struct GoalEditorView: View {
                     .padding(.top, 20)
                     .padding(.bottom, 120)
                 }
-                .background(Color(.secondarySystemBackground))
+                .background(Surface.editorPage)
                 
                 // Bottom navigation bar
                 bottomBar
@@ -315,7 +315,7 @@ struct GoalEditorView: View {
                                 .frame(width: 44, height: 44)
                                 .background(
                                     RoundedRectangle(cornerRadius: 12)
-                                        .fill(Color(.tertiarySystemFill))
+                                        .fill(Surface.fill)
                                 )
                         }
                         .buttonStyle(.plain)
@@ -343,7 +343,7 @@ struct GoalEditorView: View {
                 .padding(.vertical, 12)
             }
         }
-        .background(Color(.systemBackground))
+        .background(Surface.card)
         .animation(.snappy(duration: 0.2), value: isKeyboardVisible)
     }
     
@@ -657,7 +657,7 @@ private struct IntervalsEditorCard: View {
             }
             .buttonStyle(.plain)
         }
-        .background(Color(.systemBackground), in: RoundedRectangle(cornerRadius: 12))
+        .background(Surface.card, in: RoundedRectangle(cornerRadius: 12))
     }
 }
 

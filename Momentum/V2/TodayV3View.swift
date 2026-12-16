@@ -147,8 +147,8 @@ struct TodayV3View: View {
                     if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 && snap.skipped.isEmpty {
                         EmptyToday()
                     } else if snap.hiddenTickingOver > 0 || snap.resting > 0 {
-                        Text([snap.hiddenTickingOver > 0 ? "+ \(snap.hiddenTickingOver) more ticking over" : nil,
-                              snap.resting > 0 ? "\(snap.resting) resting" : nil].compactMap { $0 }.joined(separator: " · "))
+                        Text([snap.hiddenTickingOver > 0 ? "+ \(snap.hiddenTickingOver) more when there's time" : nil,
+                              snap.resting > 0 ? "\(snap.resting) paused" : nil].compactMap { $0 }.joined(separator: " · "))
                             .font(Glow.body(12.5))
                             .foregroundStyle(Glow.inkSoft)
                             .multilineTextAlignment(.center)
@@ -332,7 +332,7 @@ private struct TodaySectionPills: View {
                             }
                             .foregroundStyle(on ? Glow.onInk : Glow.ink)
                             .padding(.horizontal, 12)
-                            .frame(height: 34)
+                            .frame(minHeight: 34)
                             .glassEffect(on ? .regular.tint(Glow.ink).interactive() : .regular.interactive(), in: Capsule())
                         }
                         .buttonStyle(.plain)
@@ -497,7 +497,7 @@ private struct TodaySnapshot {
         var items: [(id: UUID, slot: LaterSlot)] = []
         for session in waiting {
             var slot = slots[session.id] ?? .fits
-            if slot.fitsNow, states[session.id] == .tickingOver { slot.lead = "Ticking over · fits now" }
+            if slot.fitsNow, states[session.id] == .tickingOver { slot.lead = "Fits now" }
             items.append((session.id, slot))
             waitingReasons[session.id] = TodayLater.reason(slot, now: now, goalTitle: goalTitle)
         }
@@ -527,6 +527,7 @@ private struct TodaySnapshot {
         }
         WidgetTodaySnapshot(dayID: now.yearMonthDayID(with: .current), items: widgetItems,
                             styles: styles, doneCount: done.count).publish()
+        WatchConnectivityManager.shared.syncState()
     }
 }
 
@@ -822,7 +823,7 @@ private struct WaitingRow: View {
                     .foregroundStyle(Glow.ink)
                     .lineLimit(2)
                 if let status {
-                    HStack(spacing: 6) {
+                    FittingRow {
                         Text(status.today?.line ?? status.short)
                             .font(Glow.body(11.5, weight: .bold))
                             .foregroundStyle(Glow.inkSoft)

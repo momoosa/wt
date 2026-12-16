@@ -84,6 +84,15 @@ enum V2Tick {
         try? context.save()
         return count(in: session)
     }
+
+    /// Takes back the latest tick.
+    static func undoLast(_ session: GoalSession, context: ModelContext) {
+        guard let entry = session.historicalSessions.filter({ $0.notes == marker }).max(by: { $0.endDate < $1.endDate }) else { return }
+        session.day?.historicalSessions?.removeAll { $0.id == entry.id }
+        context.delete(entry)
+        if case .countPerDay? = session.goal?.v2Settings?.target {} else if count(in: session) == 0 { session.markedComplete = false }
+        try? context.save()
+    }
 }
 
 // MARK: - Goal → status

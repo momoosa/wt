@@ -6,7 +6,7 @@
 //  the widget. Tokens from docs/design_handoff_momentum_v2/README.md §4.
 //
 
-#if os(iOS)
+#if os(iOS) || os(watchOS)
 import SwiftUI
 import UIKit
 
@@ -26,15 +26,23 @@ extension Color {
 
     /// Follows the system appearance: `light` in light mode, `dark` in dark mode.
     public static func glow(_ light: UInt32, _ dark: UInt32, lightOpacity: Double = 1, darkOpacity: Double = 1) -> Color {
-        Color(uiColor: UIColor { traits in
+        #if os(watchOS)
+        return Color(glowHex: dark, opacity: darkOpacity)   // the watch is always dark
+        #else
+        return Color(uiColor: UIColor { traits in
             traits.userInterfaceStyle == .dark
                 ? UIColor(glowHex: dark, alpha: darkOpacity)
                 : UIColor(glowHex: light, alpha: lightOpacity)
         })
+        #endif
     }
 
     public static func glow(light: Color, dark: Color) -> Color {
-        Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+        #if os(watchOS)
+        return dark
+        #else
+        return Color(uiColor: UIColor { $0.userInterfaceStyle == .dark ? UIColor(dark) : UIColor(light) })
+        #endif
     }
 }
 
@@ -79,9 +87,20 @@ public enum Glow {
     public static let heroShadow = Color.glow(0x3C281E, 0x000000, lightOpacity: 0.18, darkOpacity: 0.45)
 
     /// Uppercase 10–11 pt labels with wide tracking.
-    public static func label(_ size: CGFloat = 10.5) -> Font { .system(size: size, weight: .heavy) }
-    public static func heading(_ size: CGFloat) -> Font { .system(size: size, weight: .heavy) }
-    public static func body(_ size: CGFloat = 13, weight: Font.Weight = .semibold) -> Font { .system(size: size, weight: weight) }
+    public static func label(_ size: CGFloat = 10.5) -> Font { text(size, weight: .heavy) }
+    public static func heading(_ size: CGFloat) -> Font { text(size, weight: .heavy) }
+    public static func body(_ size: CGFloat = 13, weight: Font.Weight = .semibold) -> Font { text(size, weight: weight) }
+
+    private static let isExtension = Bundle.main.bundlePath.hasSuffix(".appex")
+
+    /// `size` at the standard text size, growing and shrinking with the iPhone's setting.
+    public static func text(_ size: CGFloat, weight: Font.Weight = .regular, design: Font.Design = .default) -> Font {
+        // Widgets and Live Activities have a set size, and drop the weight of a scaled font.
+        if isExtension { return .system(size: size, weight: weight, design: design) }
+        // Bigger type starts from a bigger style, which grows less.
+        let (style, base): (Font.TextStyle, CGFloat) = size >= 26 ? (.largeTitle, 34) : size >= 19 ? (.title2, 22) : (.body, 17)
+        return .system(style, design: design, weight: weight).scaled(by: size / base)
+    }
 }
 
 // MARK: - Themes
@@ -93,7 +112,7 @@ public enum GlowTheme: String, CaseIterable, Identifiable, Sendable {
 
     public var displayName: String {
         switch self {
-        case .focus: "Focus"
+        case .focus: "Work"
         case .learn: "Learning"
         case .move: "Movement"
         case .create: "Creative"

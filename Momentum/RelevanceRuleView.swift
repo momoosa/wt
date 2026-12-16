@@ -361,7 +361,7 @@ struct RelevanceRuleView: View {
             matchModeButton(.any)
             matchModeButton(.all)
         }
-        .background(Color(.systemGray5))
+        .background(Surface.track)
         .clipShape(RoundedRectangle(cornerRadius: 10))
     }
     
@@ -1124,7 +1124,7 @@ struct RelevanceRuleView: View {
     private func dayPillBackground(_ availability: DayAvailability) -> Color {
         switch availability {
         case .preferred: return activeThemeColor
-        case .open: return Color(.systemGray5)
+        case .open: return Surface.track
         case .never: return .red.opacity(0.15)
         }
     }

@@ -300,7 +300,7 @@ struct GoalEditorV2View: View {
             sessionCard
 
             EditorSectionLabel(n: 4, title: "This week") {
-                Text("focus, not a limit").font(Glow.body(11.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
+                Text("how much it matters").font(Glow.body(11.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
             }
             thisWeekCard
 
@@ -534,7 +534,7 @@ struct GoalEditorV2View: View {
         let freeText = CapacityModel.format(free)
         return VStack(alignment: .leading, spacing: 0) {
             if draft.isAlwaysOn {
-                Text("\(Text("Always on.").foregroundStyle(Glow.ink).fontWeight(.heavy)) Important goals sit outside focus and don't count toward your weekly load.")
+                Text("\(Text("Important.").foregroundStyle(Glow.ink).fontWeight(.heavy)) Always on Today, and it doesn't count toward your week.")
                     .font(Glow.body(13, weight: .regular)).foregroundStyle(Glow.inkSoft)
             } else {
                 FocusSegmented(selection: $draft.focusState)
@@ -564,14 +564,14 @@ struct GoalEditorV2View: View {
                 Group {
                     switch draft.focusState {
                     case .tickingOver:
-                        Text("Commits no time — it uses spare moments. Your focus asks \(Text(CapacityModel.format(otherLoad)).fontWeight(.heavy).foregroundStyle(Glow.ink)) of \(freeText) free.")
+                        Text("Sets no time aside. Your priorities need \(Text(CapacityModel.format(otherLoad)).fontWeight(.heavy).foregroundStyle(Glow.ink)) of \(freeText) free.")
                     case .resting:
-                        Text("Paused — nothing asked of this week.")
+                        Text("Paused. It asks nothing of this week.")
                     default:
                         if fullAsk == 0 {
-                            Text("Adds no fixed time — your focus asks \(Text(CapacityModel.format(otherLoad)).fontWeight(.heavy).foregroundStyle(Glow.ink)) of \(freeText) free.")
+                            Text("Adds no set time. Your priorities need \(Text(CapacityModel.format(otherLoad)).fontWeight(.heavy).foregroundStyle(Glow.ink)) of \(freeText) free.")
                         } else {
-                            Text("\(isNew ? "This adds" : "This asks") \(Text(CapacityModel.format(mine)).fontWeight(.heavy).foregroundStyle(over ? Glow.bad : Glow.ink)) a week · focus totals \(Text(CapacityModel.format(total)).fontWeight(.heavy).foregroundStyle(Glow.ink)) of \(freeText) free.")
+                            Text("\(isNew ? "This adds" : "This needs") \(Text(CapacityModel.format(mine)).fontWeight(.heavy).foregroundStyle(over ? Glow.bad : Glow.ink)) a week · your priorities need \(Text(CapacityModel.format(total)).fontWeight(.heavy).foregroundStyle(Glow.ink)) of \(freeText) free.")
                         }
                     }
                 }
@@ -581,10 +581,10 @@ struct GoalEditorV2View: View {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("That's \(Text(CapacityModel.format(total - free)).fontWeight(.heavy)) more than last week had.")
                         HStack(spacing: 0) {
-                            Button("Start it ticking over") { withAnimation(.snappy) { draft.focusState = .tickingOver } }
+                            Button("Save it for when there's time") { withAnimation(.snappy) { draft.focusState = .tickingOver } }
                                 .font(Glow.body(12.5, weight: .heavy)).underline()
                                 .buttonStyle(.plain)
-                            Text(" or swap something out of focus in Goals.")
+                            Text(" or change a priority in Goals.")
                         }
                     }
                     .font(Glow.body(12.5, weight: .regular))
@@ -603,9 +603,9 @@ struct GoalEditorV2View: View {
 
     private var focusDescription: String {
         switch draft.focusState {
-        case .tickingOver: "Shows up when a spare moment fits — about one session a week, no catch-up or nudges."
-        case .resting: "Hidden from Today. History kept; bring it back any time."
-        default: "Catch-up, nudges and first place on Today."
+        case .tickingOver: "Shows up when it fits, about once a week. No reminders or catch-up."
+        case .resting: "Hidden from Today, history kept. Bring it back any time."
+        default: "First on Today, with reminders and catch-up."
         }
     }
 
@@ -691,7 +691,7 @@ struct GoalEditorV2View: View {
                     .font(Glow.body(15, weight: .heavy)).tracking(1.2)
                     .foregroundStyle(Glow.onInk)
                     .frame(maxWidth: .infinity)
-                    .frame(height: 56)
+                    .frame(minHeight: 56)
                     .background(draft.isValid ? Glow.ink : Glow.inkDim, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)

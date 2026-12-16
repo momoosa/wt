@@ -6,6 +6,7 @@
 //
 
 import SwiftUI
+import CoreSpotlight
 import SwiftData
 import CoreData
 import CloudKit
@@ -240,6 +241,13 @@ struct MomentumApp: App {
         }
     }()
     
+    init() {
+        // Control Center can start a session with the app in the background.
+        SessionControlSource.install(sharedModelContainer)
+        SubscriptionManager.shared.start()
+        WatchConnectivityManager.shared.container = sharedModelContainer
+    }
+    
     @State var goalStore = GoalStore()
     @State var day: Day?
     @Query var days: [Day]
@@ -290,11 +298,14 @@ struct MomentumApp: App {
 
     var body: some Scene {
         WindowGroup {
+            Group {
             if let day, let contentViewModel {
                 ContentView(
                     day: day,
                     viewModel: contentViewModel
                 )
+                    // Beyond this the cards no longer fit a phone's width.
+                    .dynamicTypeSize(...DynamicTypeSize.accessibility2)
                     .environment(goalStore)
                     .task {
                         // Request ScreenTime authorization on app launch
@@ -308,11 +319,6 @@ struct MomentumApp: App {
                         dayChangeTimer?.invalidate()
                         dayChangeTimer = nil
                     }
-                    .onOpenURL { url in
-                        UserDefaults.v2.set(LaunchSource.deepLink.rawValue, forKey: V2Keys.lastLaunchSource)
-                        handleURL(url)
-                    }
-                
             } else {
                 Text("")
                     .task {
@@ -358,6 +364,17 @@ struct MomentumApp: App {
                     }
                 
             }
+            }
+            // On the group, so a tap that launches the app isn't missed while it loads.
+            .onContinueUserActivity(CSSearchableItemActionType) { activity in
+                guard let id = activity.userInfo?[CSSearchableItemActivityIdentifier] as? String else { return }
+                UserDefaults.v2.set(LaunchSource.deepLink.rawValue, forKey: V2Keys.lastLaunchSource)
+                PendingOpen.shared.target = .goal(id)
+            }
+            .onOpenURL { url in
+                UserDefaults.v2.set(LaunchSource.deepLink.rawValue, forKey: V2Keys.lastLaunchSource)
+                handleURL(url)
+            }
         }
         .modelContainer(sharedModelContainer)
         .onChange(of: scenePhase) { oldPhase, newPhase in
@@ -389,17 +406,17 @@ struct MomentumApp: App {
                 return
             }
             AppLogger.app.info("Opening session: \(sessionID)")
-            NotificationCenter.default.post(name: NSNotification.Name("OpenSessionFromWidget"), object: sessionID)
+            PendingOpen.shared.target = .session(sessionID)
             
         case "search":
             // momentum://search
             AppLogger.app.info("Opening search")
-            NotificationCenter.default.post(name: NSNotification.Name("OpenSearch"), object: nil)
+            PendingOpen.shared.target = .search
             
         case "new":
             // momentum://new
             AppLogger.app.info("Opening new goal editor")
-            NotificationCenter.default.post(name: NSNotification.Name("OpenNewGoal"), object: nil)
+            PendingOpen.shared.target = .newGoal
             
         default:
             AppLogger.app.warning("Unknown URL host: \(url.host ?? "none")")

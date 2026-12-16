@@ -68,9 +68,6 @@ public final class SessionTimerManager {
     private let healthKitManager = HealthKitManager()
     private var userDefaultsObserver: NSObjectProtocol?
     
-    /// Tracks if we're currently processing a stopped session to prevent duplicate handling
-    private var isProcessingStoppedSession = false
-    
     #if canImport(ActivityKit)
     private var liveActivity: Activity<MomentumWidgetAttributes>?
     @ObservationIgnored
@@ -96,7 +93,7 @@ public final class SessionTimerManager {
         self.modelContext = modelContext
         setupUserDefaultsObservation()
         setupExternalChangeNotification()
-        intervalTimer.onStepChange = { [weak self] in self?.updateFromActiveSession() }
+        intervalTimer.onStepChange = { [weak self] in self?.routineChanged() }
     }
     
     deinit {
@@ -144,259 +141,39 @@ public final class SessionTimerManager {
                 self.intervalTimer.perform(request.action, shownIndex: request.stepIndex)
             }
         }
-
-        // Observe toggle requests from Watch
-        NotificationCenter.default.addObserver(
-            forName: NSNotification.Name("ToggleTimerFromWatch"),
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let sessionID = notification.userInfo?["sessionID"] as? UUID else { return }
-            AppLogger.sessionTimer.info("Received toggle timer request from Watch for session: \(sessionID)")
-            Task { @MainActor in
-                await self?.handleToggleFromWatch(sessionID: sessionID)
-            }
-        }
-        
-        // Observe start timer requests from Watch
-        NotificationCenter.default.addObserver(
-            forName: NSNotification.Name("StartTimerFromWatch"),
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let sessionID = notification.userInfo?["sessionID"] as? UUID else { return }
-            AppLogger.sessionTimer.info("Received start timer request from Watch for session: \(sessionID)")
-            Task { @MainActor in
-                await self?.handleStartFromWatch(sessionID: sessionID)
-            }
-        }
-        
-        // Observe quick log requests from Watch
-        NotificationCenter.default.addObserver(
-            forName: NSNotification.Name("QuickLogFromWatch"),
-            object: nil,
-            queue: .main
-        ) { [weak self] notification in
-            guard let sessionID = notification.userInfo?["sessionID"] as? UUID,
-                  let minutes = notification.userInfo?["minutes"] as? Int else { return }
-            AppLogger.sessionTimer.info("Received quick log request from Watch for session: \(sessionID), minutes: \(minutes)")
-            Task { @MainActor in
-                await self?.handleQuickLogFromWatch(sessionID: sessionID, minutes: minutes)
-            }
-        }
         #endif
     }
     
-    /// Handles toggle timer request from Watch
-    @MainActor
-    private func handleToggleFromWatch(sessionID: UUID) async {
-        AppLogger.sessionTimer.info("handleToggleFromWatch: Processing toggle for session \(sessionID)")
-        
-        // Fetch the session and today's day
-        let descriptor = FetchDescriptor<GoalSession>(
-            predicate: #Predicate { $0.id == sessionID }
-        )
-        
-        guard let session = try? modelContext.fetch(descriptor).first else {
-            AppLogger.sessionTimer.error("handleToggleFromWatch: Session not found")
-            return
+    /// Logs runs that ended outside the app (widget, Live Activity, Control Center, Siri).
+    private func logStoppedRuns() {
+        guard let runs = SessionTimerStore(defaults: sharedDefaults)?.takeStoppedRuns(), !runs.isEmpty else { return }
+        Task { @MainActor in
+            for run in runs { self.log(run) }
         }
-        
-        // Get today's day
-        let calendar = Calendar.current
-        let todayComponents = calendar.dateComponents([.year, .month, .day], from: Date())
-        
-        let dayDescriptor = FetchDescriptor<Day>()
-        guard let allDays = try? modelContext.fetch(dayDescriptor),
-              let today = allDays.first(where: { day in
-                  let dayComponents = calendar.dateComponents([.year, .month, .day], from: day.startDate)
-                  return dayComponents.year == todayComponents.year &&
-                         dayComponents.month == todayComponents.month &&
-                         dayComponents.day == todayComponents.day
-              }) else {
-            AppLogger.sessionTimer.error("handleToggleFromWatch: Today not found")
-            return
-        }
-        
-        // Use the existing toggleTimer method
-        toggleTimer(for: session, in: today)
     }
     
-    /// Handles start timer request from Watch
     @MainActor
-    private func handleStartFromWatch(sessionID: UUID) async {
-        AppLogger.sessionTimer.info("handleStartFromWatch: Processing start for session \(sessionID)")
-        
-        // Fetch the session
-        let descriptor = FetchDescriptor<GoalSession>(
-            predicate: #Predicate { $0.id == sessionID }
-        )
-        
-        guard let session = try? modelContext.fetch(descriptor).first else {
-            AppLogger.sessionTimer.error("handleStartFromWatch: Session not found")
+    func log(_ run: StoppedRun) {
+        guard let id = UUID(uuidString: run.sessionID) else { return }
+        // Gone when its goal was deleted.
+        guard let session = try? modelContext.fetch(FetchDescriptor<GoalSession>(predicate: #Predicate { $0.id == id })).first,
+              let goal = session.goal else {
+            AppLogger.sessionTimer.warning("Stopped session \(run.sessionID) no longer exists")
             return
         }
-        
-        // Use the existing startTimer method
-        startTimer(for: session)
-    }
-    
-    /// Handles quick log request from Watch - adds time without starting timer
-    @MainActor
-    private func handleQuickLogFromWatch(sessionID: UUID, minutes: Int) async {
-        AppLogger.sessionTimer.info("handleQuickLogFromWatch: Processing quick log for session \(sessionID), minutes: \(minutes)")
-        
-        // Fetch the session
-        let descriptor = FetchDescriptor<GoalSession>(
-            predicate: #Predicate { $0.id == sessionID }
-        )
-        
-        guard let session = try? modelContext.fetch(descriptor).first else {
-            AppLogger.sessionTimer.error("handleQuickLogFromWatch: Session not found")
-            return
-        }
-        
-        // Get today
-        let calendar = Calendar.current
-        let todayComponents = calendar.dateComponents([.year, .month, .day], from: Date())
-        
-        let dayDescriptor = FetchDescriptor<Day>()
-        guard let allDays = try? modelContext.fetch(dayDescriptor),
-              let today = allDays.first(where: { day in
-                  let dayComponents = calendar.dateComponents([.year, .month, .day], from: day.startDate)
-                  return dayComponents.year == todayComponents.year &&
-                         dayComponents.month == todayComponents.month &&
-                         dayComponents.day == todayComponents.day
-              }) else {
-            AppLogger.sessionTimer.error("handleQuickLogFromWatch: Today not found")
-            return
-        }
-        
-        // Create a historical session for the quick log
-        let duration = TimeInterval(minutes * 60)
-        let now = Date()
-        let startDate = now.addingTimeInterval(-duration)
-        
-        let historicalSession = HistoricalSession(
-            title: session.goal?.title ?? "Quick Log",
-            start: startDate,
-            end: now,
-            needsHealthKitRecord: false
-        )
-        historicalSession.goalIDs = [session.goal?.id.uuidString ?? ""]
-        
-        // Add to today and insert into context
-        modelContext.insert(historicalSession)
-        today.historicalSessions?.append(historicalSession)
-        
+        let worked = Self.worked(total: run.total, in: session)
+        guard worked > 0 else { return }
+        let entry = HistoricalSession(title: session.title, start: run.endedAt.addingTimeInterval(-worked), end: run.endedAt,
+                                      healthKitType: nil, needsHealthKitRecord: false)
+        entry.goalIDs = [goal.id.uuidString]
+        session.day?.add(historicalSession: entry)
+        modelContext.insert(entry)
         do {
             try modelContext.save()
-            AppLogger.sessionTimer.info("Quick log saved: \(minutes) minutes for session \(sessionID)")
-            
-            #if os(iOS)
-            // Haptic feedback
-            let generator = UINotificationFeedbackGenerator()
-            generator.notificationOccurred(.success)
-            
-            // Reload widgets
-            #if canImport(WidgetKit)
-            WidgetCenter.shared.reloadAllTimelines()
-            #endif
-            #endif
+            AppLogger.sessionTimer.info("Logged a run stopped outside the app: \(worked)s")
+            writeToHealth(entry, goal: goal)
         } catch {
-            AppLogger.sessionTimer.error("Failed to save quick log: \(error.localizedDescription)")
-        }
-    }
-    
-    /// Handles a session that was stopped externally (from widget/Live Activity)
-    @MainActor
-    private func handleStoppedSession(sessionID: String) async {
-        AppLogger.sessionTimer.debug("handleStoppedSession: Called for session \(sessionID)")
-        AppLogger.sessionTimer.debug("handleStoppedSession: Thread = \(Thread.isMainThread ? "MAIN" : "BACKGROUND")")
-        
-        guard let defaults = sharedDefaults else {
-            AppLogger.sessionTimer.error("handleStoppedSession: No shared defaults")
-            return
-        }
-        
-        // Get the elapsed time that was accumulated
-        let elapsedTime = defaults.double(forKey: activeSessionElapsedTimeKey)
-        AppLogger.sessionTimer.debug("handleStoppedSession: Elapsed time = \(elapsedTime)s")
-        
-        // Check all relevant keys
-        let allKeys = defaults.dictionaryRepresentation().filter { $0.key.contains("Session") || $0.key.contains("Elapsed") || $0.key.contains("Active") }
-        AppLogger.sessionTimer.debug("handleStoppedSession: All session-related keys in UserDefaults:")
-        for (key, value) in allKeys {
-            AppLogger.sessionTimer.debug("   - \(key): \(String(describing: value))")
-        }
-        
-        guard elapsedTime > 0 else {
-            AppLogger.sessionTimer.warning("SessionTimerManager: No elapsed time for stopped session (elapsed=\(elapsedTime))")
-            defaults.removeObject(forKey: activeSessionElapsedTimeKey)
-            return
-        }
-        
-        // Find the session in the data store
-        guard let sessionUUID = UUID(uuidString: sessionID) else {
-            AppLogger.sessionTimer.warning("SessionTimerManager: Invalid session ID")
-            return
-        }
-        
-        let context = modelContext
-        let descriptor = FetchDescriptor<GoalSession>(
-            predicate: #Predicate { $0.id == sessionUUID }
-        )
-        
-        // Fetch the session - if it doesn't exist, the goal was likely deleted (cascade)
-        guard let session = try? context.fetch(descriptor).first else {
-            AppLogger.sessionTimer.warning("SessionTimerManager: Session not found for ID \(sessionUUID) - goal may have been deleted")
-            defaults.removeObject(forKey: activeSessionElapsedTimeKey)
-            defaults.removeObject(forKey: "StoppedSessionIDV1")
-            defaults.synchronize()
-            return
-        }
-        
-        // Access the goal directly from the session
-        guard let goal = session.goal else {
-            AppLogger.sessionTimer.error("handleStoppedSession: Session has no goal")
-            return
-        }
-        let sessionTitle = session.title
-        let goalID = goal.id.uuidString
-        
-        AppLogger.sessionTimer.debug("handleStoppedSession: Found session '\(sessionTitle)' for goal '\(goal.title)'")
-        
-        // Create historical session from accumulated time
-        let endDate = Date()
-        let worked = Self.worked(total: elapsedTime, in: session)
-        guard worked > 0 else {
-            defaults.removeObject(forKey: activeSessionElapsedTimeKey)
-            return
-        }
-        let startDate = endDate.addingTimeInterval(-worked)
-        let historicalSession = HistoricalSession(
-            title: sessionTitle,
-            start: startDate,
-            end: endDate,
-            healthKitType: nil,
-            needsHealthKitRecord: false
-        )
-        historicalSession.goalIDs = [goalID]
-        
-        AppLogger.sessionTimer.debug("handleStoppedSession: Creating historical session from \(startDate) to \(endDate)")
-        
-        session.day?.add(historicalSession: historicalSession)
-        context.insert(historicalSession)
-        
-        // Clear elapsed time (flag was already cleared by caller)
-        defaults.removeObject(forKey: activeSessionElapsedTimeKey)
-        defaults.synchronize()
-        
-        do {
-            try context.save()
-            AppLogger.sessionTimer.info("SessionTimerManager: Created historical session for stopped session (elapsed: \(elapsedTime)s)")
-        } catch {
-            AppLogger.sessionTimer.error("SessionTimerManager: Failed to save historical session: \(error)")
+            AppLogger.sessionTimer.error("Failed to log a stopped run: \(error)")
         }
     }
     
@@ -469,6 +246,7 @@ public final class SessionTimerManager {
         startLiveActivity(for: session, activeSession: newActiveSession)
         #endif
         
+        startRoutine(for: session)
         scheduleGoalDoneNotification()
         AppLogger.sessionTimer.info("syncExternalSessionToApp: Session synced successfully")
     }
@@ -484,31 +262,15 @@ public final class SessionTimerManager {
         
         let storedSessionID = defaults.string(forKey: activeSessionIDKey)
         let pausedSessionID = defaults.string(forKey: "PausedSessionIDV1")
-        let stoppedSessionID = defaults.string(forKey: "StoppedSessionIDV1")
         let currentSessionID = activeSession?.id.uuidString
         #if canImport(ActivityKit)
         // An intent may have changed the Live Activity itself.
         lastActivityState = nil
         #endif
         
-        AppLogger.sessionTimer.debug("checkForExternalChanges: stored=\(storedSessionID ?? "nil"), paused=\(pausedSessionID ?? "nil"), stopped=\(stoppedSessionID ?? "nil"), current=\(currentSessionID ?? "nil")")
+        AppLogger.sessionTimer.debug("checkForExternalChanges: stored=\(storedSessionID ?? "nil"), paused=\(pausedSessionID ?? "nil"), current=\(currentSessionID ?? "nil")")
         
-        // Check if a session was stopped externally and needs to be saved
-        if let stoppedSessionID = stoppedSessionID, !isProcessingStoppedSession {
-            AppLogger.sessionTimer.debug("SessionTimerManager: Found stopped session \(stoppedSessionID), creating historical session")
-            
-            // Clear the flag immediately to prevent re-processing
-            defaults.removeObject(forKey: "StoppedSessionIDV1")
-            defaults.synchronize()
-            
-            // Mark as processing
-            isProcessingStoppedSession = true
-            
-            Task { @MainActor in
-                await self.handleStoppedSession(sessionID: stoppedSessionID)
-                self.isProcessingStoppedSession = false
-            }
-        }
+        logStoppedRuns()
         
         #if canImport(ActivityKit)
         // Check if Live Activity needs to be ended (stopped but not paused)
@@ -580,6 +342,9 @@ public final class SessionTimerManager {
                 activeSession.stopUITimer()
                 self.activeSession = nil
                 intervalTimer.stop()
+                Task { @MainActor in
+                    await self.syncExternalSessionToApp(sessionID: storedID)
+                }
             }
             // New session started from widget (no current session, but stored session exists)
             else if activeSession == nil, let storedID = storedSessionID {
@@ -596,6 +361,63 @@ public final class SessionTimerManager {
         }
     }
     
+    // MARK: - Routine
+
+    private static let routineKey = "RoutineStateV1"
+    @ObservationIgnored private var lastAlerts: [IntervalTimerManager.Alert] = []
+
+    private func routineChanged() {
+        updateFromActiveSession()
+        saveRoutine()
+        let alerts = intervalTimer.upcomingAlerts()
+        if alerts != lastAlerts {
+            lastAlerts = alerts
+            V2Notifications.scheduleIntervals(alerts)
+        }
+    }
+
+    private func saveRoutine() {
+        guard let defaults = sharedDefaults else { return }
+        if let activeSession,
+           let saved = intervalTimer.saved(sessionID: activeSession.id, sessionElapsed: Self.total(activeSession)) {
+            defaults.set(try? JSONEncoder().encode(saved), forKey: Self.routineKey)
+        } else {
+            defaults.removeObject(forKey: Self.routineKey)
+        }
+    }
+
+    private static func total(_ active: ActiveSessionDetails) -> TimeInterval {
+        active.elapsedTime + (active.isPaused ? 0 : Date.now.timeIntervalSince(active.startDate))
+    }
+
+    /// Starts the goal's routine with its session, or picks it up where it was.
+    private func startRoutine(for session: GoalSession) {
+        guard V2Settings.isEnabled, let activeSession,
+              let list = session.intervalLists?.sorted(by: { $0.orderIndex < $1.orderIndex }).first,
+              let steps = list.intervals?.sorted(by: { ($0.interval?.orderIndex ?? 0) < ($1.interval?.orderIndex ?? 0) }),
+              !steps.isEmpty else { return }
+        if let data = sharedDefaults?.data(forKey: Self.routineKey),
+           let saved = try? JSONDecoder().decode(IntervalTimerManager.Saved.self, from: data),
+           saved.sessionID == session.id,
+           intervalTimer.restore(saved, sessions: steps, sessionElapsed: Self.total(activeSession), isPaused: activeSession.isPaused) {
+            return
+        }
+        if Set(intervalTimer.intervalSessions.map(\.id)) != Set(steps.map(\.id)) { intervalTimer.load(from: list) }
+        intervalTimer.start()
+        if activeSession.isPaused { intervalTimer.pause() }
+        #if os(iOS)
+        if steps.contains(where: { $0.interval?.isCounter == false }) {
+            Task {
+                await V2Notifications.requestPermission()
+                // iOS drops alerts scheduled before the first answer, so set them again.
+                lastAlerts = []
+                routineChanged()
+                scheduleGoalDoneNotification()
+            }
+        }
+        #endif
+    }
+
     // MARK: - Timer Control
 
     /// What today asks for, as Today and the Live Activity show it. The session's own
@@ -651,6 +473,7 @@ public final class SessionTimerManager {
         
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
+        SessionControl.reload()
         #endif
         
         #if os(iOS)
@@ -688,22 +511,6 @@ public final class SessionTimerManager {
         // Success haptic feedback
         let generator = UINotificationFeedbackGenerator()
         generator.notificationOccurred(.success)
-        
-        // Send timer state to Watch if we can find the session
-        let sessionID = activeSession.id
-        if let session = try? modelContext.fetch(FetchDescriptor<GoalSession>(
-            predicate: #Predicate { $0.id == sessionID }
-        )).first {
-            WatchConnectivityManager.shared.sendTimerState(
-                sessionID: sessionID,
-                isActive: true,
-                isPaused: false,
-                elapsedTime: session.elapsedTime,
-                startDate: activeSession.startDate,
-                goalTitle: session.title,
-                dailyTarget: session.unifiedTargetValue
-            )
-        }
         #endif
     }
     
@@ -750,6 +557,7 @@ public final class SessionTimerManager {
         
         // Start Live Activity
         startLiveActivity(for: session, activeSession: newActiveSession)
+        startRoutine(for: session)
         scheduleGoalDoneNotification()
         
         // Send start notification if enabled
@@ -772,6 +580,24 @@ public final class SessionTimerManager {
         max(0, total - session.elapsedTime)
     }
 
+    /// Saves a logged session to Health when the goal's metric allows it.
+    private func writeToHealth(_ entry: HistoricalSession, goal: Goal) {
+        guard let metric = goal.healthKitMetric, metric.supportsWrite, goal.healthKitSyncEnabled == true else { return }
+        let start = entry.startDate, end = entry.endDate
+        Task { @MainActor in
+            do {
+                _ = try await healthKitManager.writeSession(metric: metric, startDate: start, endDate: end)
+                // Stays a Momentum session (healthKitType nil). Tagging it as a Health
+                // import made the next sync delete it: imports skip this app's own
+                // samples, so it looked like it had been removed from Health.
+                entry.needsHealthKitRecord = false
+                AppLogger.healthKit.info("Wrote session to HealthKit: \(metric.displayName)")
+            } catch {
+                AppLogger.healthKit.error("Failed to write session to HealthKit: \(error)")
+            }
+        }
+    }
+
     /// Stops the timer and creates a historical session
     public func stopTimer(for session: GoalSession, in day: Day) {
         guard let activeSession, activeSession.id == session.id else { return }
@@ -789,31 +615,7 @@ public final class SessionTimerManager {
             endDate: endDate
         )
         
-        // Write to HealthKit if the goal has a writable metric
-        if let goal = session.goal,
-           let metric = goal.healthKitMetric,
-           metric.supportsWrite,
-           goal.healthKitSyncEnabled == true,
-           let historicalSession = historicalSession {
-            Task { @MainActor in
-                do {
-                    _ = try await healthKitManager.writeSession(
-                        metric: metric,
-                        startDate: startDate,
-                        endDate: endDate
-                    )
-                    
-                    // Stays a Momentum session (healthKitType nil). Tagging it as a Health
-                    // import made the next sync delete it: imports skip this app's own
-                    // samples, so it looked like it had been removed from Health.
-                    historicalSession.needsHealthKitRecord = false
-                    
-                    AppLogger.healthKit.info("Wrote session to HealthKit: \(metric.displayName)")
-                } catch {
-                    AppLogger.healthKit.error("Failed to write session to HealthKit: \(error)")
-                }
-            }
-        }
+        if let goal = session.goal, let historicalSession { writeToHealth(historicalSession, goal: goal) }
         
         // Stop and clear the active session
         activeSession.stopUITimer()
@@ -830,9 +632,6 @@ public final class SessionTimerManager {
         
         // Medium impact haptic feedback
         HapticFeedbackManager.trigger(.medium)
-        
-        // Notify Watch that timer stopped
-        WatchConnectivityManager.shared.sendTimerStopped(sessionID: session.id)
         #endif
     }
     
@@ -890,28 +689,17 @@ public final class SessionTimerManager {
         // Reload widgets when timer state changes
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadAllTimelines()
+        SessionControl.reload()
+        #endif
+        #if os(iOS)
+        Task { @MainActor in WatchConnectivityManager.shared.syncState() }
         #endif
     }
     
     /// Loads the timer state from UserDefaults on app launch
     public func loadTimerState(sessions: [GoalSession]) {
-        // Check for stopped sessions first (in case app wasn't running when stopped)
-        if let stoppedSessionID = sharedDefaults?.string(forKey: "StoppedSessionIDV1"),
-           !isProcessingStoppedSession {
-            AppLogger.sessionTimer.debug("loadTimerState: Found stopped session on app launch: \(stoppedSessionID)")
-            
-            // Clear the flag immediately to prevent re-processing
-            sharedDefaults?.removeObject(forKey: "StoppedSessionIDV1")
-            sharedDefaults?.synchronize()
-            
-            // Mark as processing
-            isProcessingStoppedSession = true
-            
-            Task { @MainActor in
-                await self.handleStoppedSession(sessionID: stoppedSessionID)
-                self.isProcessingStoppedSession = false
-            }
-        }
+        // Runs that ended while the app was closed come first.
+        logStoppedRuns()
         
         // A session paused from the Live Activity is stored only as paused.
         let pausedID = sharedDefaults?.string(forKey: "PausedSessionIDV1")
@@ -971,6 +759,7 @@ public final class SessionTimerManager {
         }
         
         if !restoredSession.isPaused { restoredSession.startUITimer() }
+        startRoutine(for: session)
     }
     
     /// "Guitar is done for today", at the moment the running session reaches today's
@@ -990,6 +779,8 @@ public final class SessionTimerManager {
         guard let activeSession else { return }
         activeSession.adjustStartTime(by: offset)
         saveTimerState()
+        // So added time isn't taken for time the routine ran.
+        saveRoutine()
         scheduleGoalDoneNotification()
     }
     

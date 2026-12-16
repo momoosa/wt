@@ -4,72 +4,115 @@
 //
 //  Created by Claude on 08/03/2026.
 //
+//  Keeps the watch up to date and carries out what's tapped there. Commands take the
+//  same route as the widget's buttons, so they also work when iOS wakes the app in the
+//  background with no screen open.
+//
 
 import Foundation
-import SwiftUI
-import Combine
+import SwiftData
 import WatchConnectivity
 import MomentumKit
 import OSLog
 
-class WatchConnectivityManager: NSObject, ObservableObject {
+final class WatchConnectivityManager: NSObject {
     static let shared = WatchConnectivityManager()
 
-    private let session: WCSession
+    private let session = WCSession.default
     private let logger = Logger(subsystem: "com.moosa.momentum.ios", category: "WatchConnectivity")
-
-    @Published var isReachable = false
+    @MainActor private var lastSent: WatchState?
+    /// Set at launch, before any message can arrive.
+    @MainActor var container: ModelContainer?
 
     private override init() {
-        self.session = WCSession.default
         super.init()
+        guard WCSession.isSupported() else { return }
+        session.delegate = self
+        session.activate()
+    }
 
-        if WCSession.isSupported() {
-            session.delegate = self
-            session.activate()
-            logger.info("WatchConnectivity initialized")
+    // MARK: - State
+
+    @MainActor
+    func syncState() {
+        guard session.activationState == .activated, session.isPaired, session.isWatchAppInstalled else { return }
+        let state = WatchState(today: WidgetTodaySnapshot.load(), timer: currentTimer())
+        guard state != lastSent else { return }
+        do {
+            try session.updateApplicationContext(state.context)
+            lastSent = state
+        } catch {
+            logger.error("Couldn't update the watch: \(error.localizedDescription)")
         }
     }
 
-    // MARK: - Send Timer State
+    @MainActor
+    private func currentTimer() -> WatchState.Timer? {
+        guard let store = SessionTimerStore(), let id = store.currentSessionID, let goalSession = find(id) else { return nil }
+        return WatchState.Timer(
+            sessionID: id, title: goalSession.title, theme: goalSession.glowTheme.rawValue,
+            symbol: goalSession.goal?.glowSymbol ?? goalSession.glowTheme.symbol,
+            elapsed: store.elapsed, startedAt: store.isPaused ? nil : store.startedAt,
+            target: goalSession.goal?.liveActivityTarget() ?? 0)
+    }
 
-    func sendTimerState(sessionID: UUID, isActive: Bool, isPaused: Bool, elapsedTime: TimeInterval, startDate: Date, goalTitle: String, dailyTarget: TimeInterval) {
-        guard session.isReachable else {
-            logger.debug("Watch not reachable, skipping timer state update")
+    @MainActor
+    private func find(_ id: String) -> GoalSession? {
+        guard let uuid = UUID(uuidString: id), let context = container?.mainContext else { return nil }
+        return try? context.fetch(FetchDescriptor<GoalSession>(predicate: #Predicate { $0.id == uuid })).first
+    }
+
+    // MARK: - Commands
+
+    @MainActor
+    func handle(_ message: [String: Any]) async {
+        guard let command = (message["command"] as? String).flatMap(WatchCommand.init(rawValue:)),
+              let id = message["sessionID"] as? String, let session = find(id), let goal = session.goal,
+              let context = container?.mainContext else {
+            logger.warning("Ignored a watch command that doesn't match a goal")
             return
         }
-
-        let message: [String: Any] = [
-            "type": "timerState",
-            "sessionID": sessionID.uuidString,
-            "isActive": isActive,
-            "isPaused": isPaused,
-            "elapsedTime": elapsedTime,
-            "startDate": startDate.timeIntervalSince1970,
-            "goalTitle": goalTitle,
-            "dailyTarget": dailyTarget
-        ]
-
-        session.sendMessage(message, replyHandler: nil) { error in
-            self.logger.error("Failed to send timer state: \(error.localizedDescription)")
+        // Held back while the phone was out of reach: too late to start or stop a timer.
+        let age = (message["sentAt"] as? TimeInterval).map { Date.now.timeIntervalSince1970 - $0 } ?? 0
+        let running = SessionTimerStore()?.currentSessionID
+        let dayID = session.day?.id ?? ""
+        do {
+            switch command {
+            case .start where running != id && age < 120:
+                _ = try await ToggleTimerIntent(sessionID: id, dayID: dayID).perform()
+            case .stop where running == id && age < 120:
+                _ = try await ToggleTimerIntent(sessionID: id, dayID: dayID).perform()
+            case .pauseResume where running == id && age < 120:
+                _ = try await PauseResumeTimerIntent(sessionID: id, dayID: dayID).perform()
+            case .log:
+                let minutes = message["minutes"] as? Int ?? 0
+                guard minutes > 0 else { break }
+                let end = Date.now.addingTimeInterval(-age)
+                let entry = HistoricalSession(title: "\(goal.title) - Manual Entry", start: end.addingTimeInterval(TimeInterval(-minutes * 60)),
+                                              end: end, healthKitType: nil, needsHealthKitRecord: false)
+                entry.goalIDs = [goal.id.uuidString]
+                context.insert(entry)
+                session.day?.add(historicalSession: entry)
+                try context.save()
+            case .tick:
+                V2Tick.log(session, context: context, now: Date.now.addingTimeInterval(-age))
+            default:
+                break
+            }
+        } catch {
+            logger.error("Watch command failed: \(error.localizedDescription)")
         }
-
-        logger.debug("Sent timer state to Watch: \(goalTitle), active: \(isActive)")
+        NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
+        lastSent = nil   // the watch shows its own guess until this arrives
+        syncState()
     }
 
-    func sendTimerStopped(sessionID: UUID) {
-        guard session.isReachable else { return }
+    /// WatchConnectivity's dictionaries hold only property-list values.
+    private struct Message: @unchecked Sendable { let values: [String: Any] }
 
-        let message: [String: Any] = [
-            "type": "timerStopped",
-            "sessionID": sessionID.uuidString
-        ]
-
-        session.sendMessage(message, replyHandler: nil) { error in
-            self.logger.error("Failed to send timer stopped: \(error.localizedDescription)")
-        }
-
-        logger.debug("Sent timer stopped to Watch")
+    private func receive(_ values: [String: Any]) {
+        let message = Message(values: values)
+        Task { @MainActor in await handle(message.values) }
     }
 }
 
@@ -77,113 +120,28 @@ class WatchConnectivityManager: NSObject, ObservableObject {
 
 extension WatchConnectivityManager: WCSessionDelegate {
     func session(_ session: WCSession, activationDidCompleteWith activationState: WCSessionActivationState, error: Error?) {
-        if let error = error {
-            logger.error("WatchConnectivity activation failed: \(error.localizedDescription)")
-        } else {
-            logger.info("WatchConnectivity activated: \(String(describing: activationState.rawValue))")
-        }
-
-        DispatchQueue.main.async {
-            self.isReachable = session.isReachable
-        }
+        if let error { logger.error("Activation failed: \(error.localizedDescription)") }
+        Task { @MainActor in syncState() }
     }
 
-    func sessionDidBecomeInactive(_ session: WCSession) {
-        logger.info("WatchConnectivity became inactive")
-    }
+    func sessionDidBecomeInactive(_ session: WCSession) {}
+    func sessionDidDeactivate(_ session: WCSession) { session.activate() }
 
-    func sessionDidDeactivate(_ session: WCSession) {
-        logger.info("WatchConnectivity deactivated")
-        session.activate()
-    }
-
-    func sessionReachabilityDidChange(_ session: WCSession) {
-        DispatchQueue.main.async {
-            self.isReachable = session.isReachable
-            self.logger.debug("Watch reachability changed: \(session.isReachable)")
+    /// The watch app was installed, or another watch paired.
+    func sessionWatchStateDidChange(_ session: WCSession) {
+        Task { @MainActor in
+            lastSent = nil
+            syncState()
         }
     }
 
-    func session(_ session: WCSession, didReceiveMessage message: [String : Any]) {
-        logger.debug("Received message from Watch: \(message)")
-        handleWatchMessage(message)
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any]) { receive(message) }
+
+    /// The watch asks for a reply so it knows the tap arrived.
+    func session(_ session: WCSession, didReceiveMessage message: [String: Any], replyHandler: @escaping ([String: Any]) -> Void) {
+        receive(message)
+        replyHandler(["received": true])
     }
-    
-    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String : Any] = [:]) {
-        logger.debug("Received userInfo from Watch: \(userInfo)")
-        handleWatchMessage(userInfo)
-    }
-    
-    private func handleWatchMessage(_ message: [String: Any]) {
-        guard let type = message["type"] as? String else { return }
-        
-        switch type {
-        case "toggleTimer":
-            handleToggleTimer(message)
-        case "startTimer":
-            handleStartTimer(message)
-        case "quickLog":
-            handleQuickLog(message)
-        default:
-            logger.warning("Unknown message type from Watch: \(type)")
-        }
-    }
-    
-    private func handleToggleTimer(_ message: [String: Any]) {
-        guard let sessionIDString = message["sessionID"] as? String,
-              let sessionID = UUID(uuidString: sessionIDString) else {
-            logger.error("Invalid toggleTimer message format")
-            return
-        }
-        
-        logger.info("Received toggle timer request for session: \(sessionID)")
-        
-        // Post notification to toggle timer
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(
-                name: NSNotification.Name("ToggleTimerFromWatch"),
-                object: nil,
-                userInfo: ["sessionID": sessionID]
-            )
-        }
-    }
-    
-    private func handleStartTimer(_ message: [String: Any]) {
-        guard let sessionIDString = message["sessionID"] as? String,
-              let sessionID = UUID(uuidString: sessionIDString) else {
-            logger.error("Invalid startTimer message format")
-            return
-        }
-        
-        logger.info("Received start timer request for session: \(sessionID)")
-        
-        // Post notification to start timer
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(
-                name: NSNotification.Name("StartTimerFromWatch"),
-                object: nil,
-                userInfo: ["sessionID": sessionID]
-            )
-        }
-    }
-    
-    private func handleQuickLog(_ message: [String: Any]) {
-        guard let sessionIDString = message["sessionID"] as? String,
-              let sessionID = UUID(uuidString: sessionIDString),
-              let minutes = message["minutes"] as? Int else {
-            logger.error("Invalid quickLog message format")
-            return
-        }
-        
-        logger.info("Received quick log request for session: \(sessionID), minutes: \(minutes)")
-        
-        // Post notification to quick log time
-        DispatchQueue.main.async {
-            NotificationCenter.default.post(
-                name: NSNotification.Name("QuickLogFromWatch"),
-                object: nil,
-                userInfo: ["sessionID": sessionID, "minutes": minutes]
-            )
-        }
-    }
+
+    func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any] = [:]) { receive(userInfo) }
 }

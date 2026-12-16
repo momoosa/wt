@@ -9,9 +9,53 @@ import SwiftUI
 import MomentumKit
 import OSLog
 
+/// Where a link, the widget or iPhone search wants to go. Held until the main screen can
+/// open it, because iOS delivers it before that exists when it launches the app.
+@MainActor
+@Observable
+final class PendingOpen {
+    enum Target: Equatable { case goal(String), session(String), search, newGoal }
+    
+    static let shared = PendingOpen()
+    var target: Target?
+}
+
 // MARK: - Deep Link Handling
 
 extension ContentView {
+    
+    /// Keeps iPhone search up to date and opens what's picked there or in the widget.
+    var searchHooks: some View {
+        Color.clear
+            .onChange(of: PendingOpen.shared.target, initial: true) { openPending() }
+            .onChange(of: sessions.count, initial: true) { openPending() }
+            .onChange(of: SpotlightIndex.entries(for: goals), initial: true) { SpotlightIndex.update(goals) }
+    }
+    
+    /// At launch, goals wait here until today's sessions have loaded.
+    func openPending() {
+        switch PendingOpen.shared.target {
+        case .goal(let id):
+            guard let session = sessions.first(where: { $0.goal?.id.uuidString == id }) else { return }
+            show(session)
+        case .session(let id):
+            guard let session = sessions.first(where: { $0.id.uuidString == id }) else { return }
+            show(session)
+        case .search:
+            NotificationCenter.default.post(name: NSNotification.Name("OpenSearch"), object: nil)
+        case .newGoal:
+            NotificationCenter.default.post(name: NSNotification.Name("OpenNewGoal"), object: nil)
+        case nil:
+            return
+        }
+        PendingOpen.shared.target = nil
+    }
+    
+    private func show(_ session: GoalSession) {
+        navigation.showNowPlaying = false
+        navigation.selectedTab = .home
+        navigation.selectedSession = session
+    }
     
     func handleDeepLink(sessionID: String?) {
         guard let sessionID = sessionID,

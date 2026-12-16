@@ -18,6 +18,7 @@ struct EntryEditorV2: View {
 
     private let mode: Mode
     private let goal: Goal
+    private let onAdded: (HistoricalSession) -> Void
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -27,7 +28,8 @@ struct EntryEditorV2: View {
     @State private var note: String
     @FocusState private var noteFocused: Bool
 
-    init(adding session: GoalSession, goal: Goal, day: Day) {
+    init(adding session: GoalSession, goal: Goal, day: Day, onAdded: @escaping (HistoricalSession) -> Void = { _ in }) {
+        self.onAdded = onAdded
         mode = .add(session, day)
         self.goal = goal
         _duration = State(initialValue: 30 * 60)
@@ -36,6 +38,7 @@ struct EntryEditorV2: View {
     }
 
     init(editing entry: HistoricalSession, goal: Goal) {
+        onAdded = { _ in }
         mode = .edit(entry)
         self.goal = goal
         _duration = State(initialValue: max(60, entry.endDate.timeIntervalSince(entry.startDate)))
@@ -212,7 +215,7 @@ struct EntryEditorV2: View {
                 .font(Glow.body(15, weight: .heavy)).tracking(1.2)
                 .foregroundStyle(Glow.onInk)
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
+                .frame(minHeight: 56)
                 .background(endsInFuture ? Glow.inkDim : Glow.ink, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
         .buttonStyle(.plain)
@@ -223,6 +226,7 @@ struct EntryEditorV2: View {
 
     private func save() {
         let text = note.trimmingCharacters(in: .whitespacesAndNewlines)
+        var added: HistoricalSession?
         switch mode {
         case .add(let session, let day):
             let entry = HistoricalSession(title: "\(goal.title) - Manual Entry", start: resolvedStart, end: end,
@@ -230,12 +234,16 @@ struct EntryEditorV2: View {
             entry.goalIDs = [session.goalID]
             modelContext.insert(entry)
             day.add(historicalSession: entry)
+            added = entry
         case .edit(let entry):
             entry.startDate = resolvedStart
             entry.endDate = end
             entry.notes = text.isEmpty ? nil : text
         }
-        if modelContext.safeSave() { HapticFeedbackManager.trigger(.success) }
+        if modelContext.safeSave() {
+            HapticFeedbackManager.trigger(.success)
+            if let added { onAdded(added) }
+        }
         dismiss()
     }
 }

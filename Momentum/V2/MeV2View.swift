@@ -130,6 +130,7 @@ struct MeV2View: View {
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Glow.inkDim)
             }
             .padding(14)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -143,6 +144,7 @@ struct MeV2View: View {
                 Image(systemName: "chevron.right").font(.system(size: 11, weight: .bold)).foregroundStyle(Glow.inkDim)
             }
             .padding(14)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -154,6 +156,7 @@ struct NotificationSettingsV2View: View {
     @State private var overview = V2Notifications.overviewEnabled
     @State private var overviewTime = V2Notifications.overviewDate
     @State private var goalDone = V2Notifications.goalDoneEnabled
+    @State private var intervalAlerts = V2Notifications.intervalAlertsEnabled
     let goals: [Goal]
 
     var body: some View {
@@ -164,8 +167,9 @@ struct NotificationSettingsV2View: View {
                     DatePicker("Time", selection: $overviewTime, displayedComponents: .hourAndMinute)
                 }
                 Toggle("Goal done", isOn: $goalDone)
+                Toggle("Interval alerts", isOn: $intervalAlerts)
             } footer: {
-                Text("The overview lists the day's goals each morning. Goal done tells you when a running session reaches today's amount, even with the phone locked. Neither counts as a nudge.")
+                Text("The overview lists the day's goals each morning. Goal done tells you when a running session reaches today's amount, even with the phone locked. Interval alerts tell you when a step ends while you're outside the app. None of these count as nudges.")
             }
 
             Section {
@@ -208,6 +212,10 @@ struct NotificationSettingsV2View: View {
         .onChange(of: overviewTime) { _, v in
             V2Notifications.overviewDate = v
             updateOverview(askFirst: false)
+        }
+        .onChange(of: intervalAlerts) { _, v in
+            V2Notifications.intervalAlertsEnabled = v
+            if v { Task { await V2Notifications.requestPermission() } } else { V2Notifications.scheduleIntervals([]) }
         }
         .onChange(of: goalDone) { _, v in
             V2Notifications.goalDoneEnabled = v

@@ -182,6 +182,7 @@ struct AppPermissionsView: View {
                     Text("You can change these at any time in iOS Settings.")
                 }
             }
+            .sharedForm()
             
             if let onContinue {
                 Button("Continue", action: onContinue)
@@ -365,4 +366,5 @@ struct PermissionsPromptCard: View {
         }
         .listSectionSpacing(.compact)
     }
+    .sharedForm()
 }

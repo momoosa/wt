@@ -2,7 +2,8 @@
 //  MomentumWidgetControl.swift
 //  MomentumWidget
 //
-//  Created by Mo Moosa on 01/02/2026.
+//  Control Center, Lock Screen and Action button: start Today's top pick, or stop the
+//  session that's running.
 //
 
 import AppIntents
@@ -11,69 +12,30 @@ import WidgetKit
 import MomentumKit
 
 struct MomentumWidgetControl: ControlWidget {
-    static let kind: String = "com.moosa.ios.momentum.MomentumWidget"
-
     var body: some ControlWidgetConfiguration {
-        AppIntentControlConfiguration(
-            kind: Self.kind,
-            provider: Provider()
-        ) { value in
-            ControlWidgetToggle(
-                "Start Timer",
-                isOn: value.isRunning,
-                action: ControlSessionTimerIntent(value.name)
-            ) { isRunning in
-                Label(isRunning ? "On" : "Off", systemImage: "timer")
+        StaticControlConfiguration(kind: SessionControl.kind, provider: Provider()) { value in
+            ControlWidgetToggle(value.title, isOn: value.isRunning, action: SessionControlIntent()) { isRunning in
+                Label(isRunning ? "Running" : "Start", systemImage: isRunning ? "stop.fill" : "play.fill")
             }
         }
-        .displayName("Timer")
-        .description("A an example control that runs a timer.")
+        .displayName("Session")
+        .description("Starts your top goal, or stops the session that's running.")
     }
-}
 
-extension MomentumWidgetControl {
     struct Value {
         var isRunning: Bool
-        var name: String
+        var title: String
     }
 
-    struct Provider: AppIntentControlValueProvider {
-        func previewValue(configuration: TimerConfiguration) -> Value {
-            MomentumWidgetControl.Value(isRunning: false, name: configuration.timerName)
+    struct Provider: ControlValueProvider {
+        var previewValue: Value { Value(isRunning: false, title: "Top goal") }
+
+        func currentValue() async throws -> Value {
+            let items = WidgetTodaySnapshot.load()?.items ?? []
+            if let running = SessionTimerStore()?.currentSessionID {
+                return Value(isRunning: true, title: items.first { $0.sessionID == running }?.title ?? "Session")
+            }
+            return Value(isRunning: false, title: items.first { !$0.isTick }?.title ?? "Session")
         }
-
-        func currentValue(configuration: TimerConfiguration) async throws -> Value {
-            let isRunning = true // Check if the timer is running
-            return MomentumWidgetControl.Value(isRunning: isRunning, name: configuration.timerName)
-        }
-    }
-}
-
-struct TimerConfiguration: ControlConfigurationIntent {
-    static let title: LocalizedStringResource = "Timer Name Configuration"
-
-    @Parameter(title: "Timer Name", default: "Timer")
-    var timerName: String
-}
-
-struct ControlSessionTimerIntent: SetValueIntent {
-    static let title: LocalizedStringResource = "Start a timer"
-
-    @Parameter(title: "Timer Name")
-    var name: String
-
-    @Parameter(title: "Timer is running")
-    var value: Bool
-
-    init() {}
-
-    init(_ name: String) {
-        self.name = name
-        self.value = false
-    }
-
-    func perform() async throws -> some IntentResult {
-        // Start the timer…
-        return .result()
     }
 }

@@ -615,7 +615,7 @@ struct EditorDurationField: View {
             HStack(spacing: 8) {
                 EditorStepButton(symbol: "minus", theme: theme) { value = clamp(value - stepSize) }
                 TextField("", text: $text, selection: $selection)
-                    .font(.system(size: 28, weight: .heavy)).tracking(-0.6)
+                    .font(Glow.text(28, weight: .heavy)).tracking(-0.6)
                     .multilineTextAlignment(.center)
                     .focused($focused)
                     .submitLabel(.done)
@@ -669,7 +669,7 @@ struct EditorStepper: View {
             EditorStepButton(symbol: "minus", theme: theme) { value = max(range.lowerBound, value - 1) }
                 .disabled(value <= range.lowerBound)
             Spacer()
-            Text(format(value)).font(.system(size: 28, weight: .heavy)).tracking(-0.6)
+            Text(format(value)).font(Glow.text(28, weight: .heavy)).tracking(-0.6)
                 .contentTransition(.numericText(value: Double(value)))
                 .animation(.snappy, value: value)
             Spacer()
@@ -982,7 +982,7 @@ struct EditorFlowLayout: Layout {
 
 // MARK: - Focus segmented control (README §18.7)
 
-/// Focus / Ticking over / Resting. A selected Focus is ink-filled; the others
+/// Priority / When there's time / Paused. A selected Priority is ink-filled; the others
 /// use the white thumb.
 struct FocusSegmented: View {
     @Binding var selection: GoalFocus
@@ -992,7 +992,7 @@ struct FocusSegmented: View {
             ForEach([GoalFocus.focus, .tickingOver, .resting], id: \.self) { state in
                 let on = selection == state
                 Button { withAnimation(.snappy) { selection = state } } label: {
-                    Text(state.label).font(Glow.body(12.5, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.85)
+                    Text(state.label).font(Glow.body(12.5, weight: .heavy)).lineLimit(1).minimumScaleFactor(0.75)
                         .foregroundStyle(on ? (state == .focus ? Glow.onInk : Glow.ink) : Glow.inkSoft)
                         .frame(maxWidth: .infinity).padding(.vertical, 8)
                         .background {

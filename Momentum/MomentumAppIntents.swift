@@ -77,36 +77,11 @@ struct StartGoalTimerIntent: AppIntent {
         
         print("✅ StartGoalTimerIntent: Found/created session \(session.id)")
         
-        // Use UserDefaults to communicate with the app
-        let appGroupIdentifier = "group.com.moosa.momentum.ios"
-        guard let defaults = UserDefaults(suiteName: appGroupIdentifier) else {
-            print("❌ StartGoalTimerIntent: Failed to access UserDefaults")
-            throw IntentError.sessionNotFound
+        // Anything already running is stopped and kept for the app to log.
+        guard let store = SessionTimerStore() else { throw IntentError.sessionNotFound }
+        if store.currentSessionID != session.id.uuidString {
+            store.start(session.id.uuidString, logged: session.elapsedTime)
         }
-        
-        let activeSessionIDKey = "ActiveSessionIDV1"
-        let activeSessionStartDateKey = "ActiveSessionStartDateV1"
-        let activeSessionElapsedTimeKey = "ActiveSessionElapsedTimeV1"
-        
-        // Stop any existing timer first
-        if let existingSessionID = defaults.string(forKey: activeSessionIDKey) {
-            print("⚠️ StartGoalTimerIntent: Stopping existing timer for session \(existingSessionID)")
-            defaults.removeObject(forKey: activeSessionIDKey)
-            defaults.removeObject(forKey: activeSessionStartDateKey)
-            defaults.removeObject(forKey: activeSessionElapsedTimeKey)
-        }
-        
-        // Start the new timer
-        let startDate = Date()
-        let sessionID = session.id.uuidString
-        let elapsedTime = session.elapsedTime
-        
-        defaults.set(sessionID, forKey: activeSessionIDKey)
-        defaults.set(startDate.timeIntervalSince1970, forKey: activeSessionStartDateKey)
-        defaults.set(elapsedTime, forKey: activeSessionElapsedTimeKey)
-        defaults.synchronize()
-        
-        print("✅ StartGoalTimerIntent: Timer started at \(startDate)")
         
         // Notify the main app to sync the session
         NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
@@ -115,6 +90,7 @@ struct StartGoalTimerIntent: AppIntent {
         #if canImport(WidgetKit)
         try? await Task.sleep(nanoseconds: 100_000_000) // 0.1 seconds
         WidgetKit.WidgetCenter.shared.reloadAllTimelines()
+        SessionControl.reload()
         #endif
         
         return .result(dialog: "Started timer for \(goal.title)")
@@ -128,11 +104,14 @@ struct StopGoalTimerIntent: AppIntent {
     static var description = IntentDescription("Stop tracking time for the active goal")
     static var openAppWhenRun: Bool = false
     
+    @MainActor
     func perform() async throws -> some IntentResult & ProvidesDialog {
-        // This intent stops the active timer from widgets/shortcuts
-        // The actual timer state is managed in SessionTimerManager via UserDefaults
-        
-        return .result(dialog: IntentDialog("Timer stopped. Open Momentum to see your progress."))
+        guard let running = SessionTimerStore()?.currentSessionID else {
+            return .result(dialog: "No timer is running.")
+        }
+        // The same stop as the widget and Live Activity: the app logs the time.
+        _ = try await ToggleTimerIntent(sessionID: running, dayID: "").perform()
+        return .result(dialog: "Timer stopped.")
     }
 }
 

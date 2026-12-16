@@ -28,6 +28,8 @@ struct SessionTimerManagerTests {
         sharedDefaults.removeObject(forKey: "ActiveSessionElapsedTimeV1")
         sharedDefaults.removeObject(forKey: "PausedSessionIDV1")
         sharedDefaults.removeObject(forKey: "StoppedSessionIDV1")
+        sharedDefaults.removeObject(forKey: "StoppedRunsV1")
+        sharedDefaults.removeObject(forKey: "RoutineStateV1")
         sharedDefaults.removeObject(forKey: "ShouldStartLiveActivity")
         sharedDefaults.synchronize()
     }

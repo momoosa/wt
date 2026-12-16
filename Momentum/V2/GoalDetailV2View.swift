@@ -26,6 +26,8 @@ struct GoalDetailV2View: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
     @State private var confirmDelete = false
+    @State private var showsPriority = false
+    @Query private var allGoals: [Goal]
     @State private var moments = MomentStore.shared
     @State private var dismissedInsight = false
     @State private var acceptedInsight = false
@@ -80,6 +82,9 @@ struct GoalDetailV2View: View {
             ToolbarItem(placement: .topBarTrailing) {
                 Menu {
                     Button("Edit goal", systemImage: "pencil", action: onEdit)
+                    if goal.focusState != .alwaysOn {
+                        Button("Change priority", systemImage: "flag") { showsPriority = true }
+                    }
                     Button("All details", systemImage: "list.bullet", action: onAllDetails)
                     Divider()
                     Button("Archive goal", systemImage: "archivebox", action: archive)
@@ -88,6 +93,15 @@ struct GoalDetailV2View: View {
                         .disabled(isRunning)
                 } label: { Image(systemName: "ellipsis") }
             }
+        }
+        .sheet(isPresented: $showsPriority) {
+            let active = allGoals.filter { $0.status == .active }
+            FocusStateSheet(goal: goal, goals: active, freeMinutes: CapacityModel.shared.freeMinutes) { state in
+                FocusStore.shared.set(state, for: goal.id, seed: active)
+                showsPriority = false
+            }
+            .presentationDetents([.height(390)])
+            .presentationDragIndicator(.visible)
         }
         .confirmationDialog("Delete “\(goal.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete goal and its history", role: .destructive, action: delete)
@@ -128,11 +142,14 @@ struct GoalDetailV2View: View {
                 Spacer()
                 if goal.focusState == .tickingOver || goal.focusState == .resting {
                     // Not in focus: no pace judgement (README §18.1).
-                    Text(goal.focusState.label.uppercased())
-                        .font(Glow.label(10)).tracking(1.2)
-                        .padding(.horizontal, 9).padding(.vertical, 5)
-                        .foregroundStyle(theme.ink.opacity(0.8))
-                        .background(.white.opacity(0.5), in: Capsule())
+                    Button { showsPriority = true } label: {
+                        Text(goal.focusState.label.uppercased())
+                            .font(Glow.label(10)).tracking(1.2)
+                            .padding(.horizontal, 9).padding(.vertical, 5)
+                            .foregroundStyle(theme.ink.opacity(0.8))
+                            .background(.white.opacity(0.5), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
                 } else if status.hasPace || status.isCritical {
                     Text(status.isCritical ? "IMPORTANT" : (status.isBehind ? "CATCH UP" : "ON PACE"))
                         .font(Glow.label(10)).tracking(1.2)

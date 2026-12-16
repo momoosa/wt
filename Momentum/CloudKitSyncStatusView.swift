@@ -229,6 +229,7 @@ struct CloudKitSyncDetailView: View {
                 Text("Help & Support")
             }
         }
+        .sharedForm()
         .navigationTitle("iCloud Sync")
         .navigationBarTitleDisplayMode(.inline)
     }

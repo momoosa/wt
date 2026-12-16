@@ -25,14 +25,16 @@ struct SettingsView: View {
     
     @State private var showingWeeklyRecap = false
     
+    private var iconTint: Color { useV2Design ? Glow.ink : .blue }
+    
     var body: some View {
         NavigationStack {
             Form {
                 Section {
                     Toggle(isOn: $useV2Design) {
                         VStack(alignment: .leading, spacing: 4) {
-                            Text("Momentum v2 design")
-                            Text("Glow look: new Today and Now playing (preview)")
+                            Text("New design")
+                            Text("Turn off to go back to the classic look")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                         }
@@ -48,7 +50,7 @@ struct SettingsView: View {
                     } label: {
                         HStack {
                             Image(systemName: "chart.bar.fill")
-                                .foregroundStyle(.orange)
+                                .foregroundStyle(iconTint)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Weekly Recap")
                                 Text("Review your progress this week")
@@ -112,7 +114,7 @@ struct SettingsView: View {
                     } label: {
                         HStack {
                             Image(systemName: "calendar.badge.clock")
-                                .foregroundStyle(.blue)
+                                .foregroundStyle(iconTint)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Schedule Flexibility")
                                 Text("Smart recommendations based on your availability")
@@ -133,7 +135,7 @@ struct SettingsView: View {
                     } label: {
                         HStack {
                             Image(systemName: "lock.shield")
-                                .foregroundStyle(.blue)
+                                .foregroundStyle(iconTint)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("App Permissions")
                                 Text("Location, Calendar, Notifications")
@@ -154,7 +156,7 @@ struct SettingsView: View {
                     } label: {
                         HStack {
                             Image(systemName: "tag.fill")
-                                .foregroundStyle(.purple)
+                                .foregroundStyle(iconTint)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Manage Tags")
                                 Text("Rename or delete goal tags")
@@ -169,6 +171,7 @@ struct SettingsView: View {
                     Text("Tags categorise your goals. Deleting a tag removes it from all goals that use it.")
                 }
                 
+                if !useV2Design {
                 Section {
                     Toggle("Gradient Outline (Dark Mode)", isOn: $useGradientOutline)
                     
@@ -180,7 +183,9 @@ struct SettingsView: View {
                 } footer: {
                     Text("Gradient outlines provide a cleaner look in dark mode while still highlighting recommended sessions.")
                 }
+                }
                 
+                if !useV2Design {
                 Section {
                     Toggle("Progress Ring", isOn: $showProgressTile)
                     Toggle("Weather", isOn: $showWeatherTile)
@@ -196,7 +201,9 @@ struct SettingsView: View {
                 } footer: {
                     Text("Choose which tiles to show on your daily progress card. The progress card will be hidden if all tiles are disabled.")
                 }
+                }
                 
+                if !useV2Design {
                 Section {
                     Toggle("Skip Reveal Animation", isOn: $skipPlanningAnimation)
                     
@@ -207,6 +214,7 @@ struct SettingsView: View {
                     Label("Performance", systemImage: "gauge.with.dots.needle.bottom.50percent")
                 } footer: {
                     Text("Skipping the animation makes planning feel faster by showing all sessions immediately.")
+                }
                 }
                 
                 Section {
@@ -248,8 +256,8 @@ struct SettingsView: View {
                     }
                     
                     Toggle(isOn: Binding(
-                        get: { SubscriptionManager.shared.isSubscribed },
-                        set: { SubscriptionManager.shared.isSubscribed = $0 }
+                        get: { SubscriptionManager.shared.debugOverride },
+                        set: { SubscriptionManager.shared.debugOverride = $0 }
                     )) {
                         Label("Premium Subscribed", systemImage: "crown.fill")
                     }
@@ -271,13 +279,14 @@ struct SettingsView: View {
                 }
                 #endif
                 
+                if !useV2Design {
                 Section {
                     NavigationLink {
                         ConsolidatedTodayView()
                     } label: {
                         HStack {
                             Image(systemName: "flask")
-                                .foregroundStyle(.purple)
+                                .foregroundStyle(iconTint)
                             VStack(alignment: .leading, spacing: 4) {
                                 Text("Unified Today View")
                                 Text("Experimental combined planner + overview")
@@ -291,18 +300,20 @@ struct SettingsView: View {
                 } footer: {
                     Text("Try out a new unified view that combines day overview, quick recommendations, and AI planning in one place. Compare it with the current design and let us know what you think!")
                 }
+                }
                 
                 Section {
                     HStack {
                         Text("Version")
                         Spacer()
-                        Text("1.0.0")
+                        Text(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "")
                             .foregroundStyle(.secondary)
                     }
                 } header: {
                     Text("About")
                 }
             }
+            .sharedForm()
             .navigationTitle("Settings")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

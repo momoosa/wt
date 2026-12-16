@@ -88,6 +88,7 @@ public struct WidgetTodaySnapshot: Codable, Equatable, Sendable {
         defaults.set(data, forKey: Self.key)
         #if canImport(WidgetKit)
         WidgetCenter.shared.reloadTimelines(ofKind: "MomentumWidget")
+        SessionControl.reload()
         #endif
     }
 }

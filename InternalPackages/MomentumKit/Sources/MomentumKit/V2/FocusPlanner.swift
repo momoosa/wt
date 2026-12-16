@@ -23,10 +23,11 @@ public enum GoalFocus: String, Codable, CaseIterable, Sendable {
 
     public var label: String {
         switch self {
-        case .focus: "Focus"
-        case .tickingOver: "Ticking over"
-        case .resting: "Resting"
-        case .alwaysOn: "Always on"
+        // "Focus" on its own means an iOS Focus everywhere the user can see it.
+        case .focus: "Priority"
+        case .tickingOver: "When there's time"
+        case .resting: "Paused"
+        case .alwaysOn: "Important"
         }
     }
 }
@@ -95,7 +96,7 @@ public enum FocusPlanner {
     /// Why a goal landed where it did (README §18.3).
     public static func reason(_ c: FocusCandidate, _ state: GoalFocus) -> String {
         switch state {
-        case .alwaysOn: return "Important — always on, never counted"
+        case .alwaysOn: return "Always on Today, never counted"
         case .resting: return c.daysSinceLastSession >= 21 ? "No session in \(c.daysSinceLastSession) days" : "Paused by you"
         case .focus:
             if c.isImportant { return "You marked it important" }

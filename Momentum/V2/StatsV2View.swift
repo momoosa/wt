@@ -302,8 +302,8 @@ struct WeeklyReviewV2View: View {
     private var focusStep: some View {
         VStack(alignment: .leading, spacing: 4) {
             Text("SUNDAY REVIEW · STEP 2 OF 3").font(Glow.label(10.5)).tracking(1.4).opacity(0.9)
-            Text("Next week's focus").font(Glow.heading(26))
-            Text("Pick 3–5. Everything else ticks over.").font(Glow.body(13.5, weight: .regular)).opacity(0.95)
+            Text("Next week's priorities").font(Glow.heading(26))
+            Text("Pick 3–5. Everything else waits for spare time.").font(Glow.body(13.5, weight: .regular)).opacity(0.95)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -346,17 +346,17 @@ struct WeeklyReviewV2View: View {
                     .frame(width: 22, height: 22).background(Glow.accent, in: Circle())
                 Text("MOMENTUM NOTICED").font(Glow.label(10.5)).tracking(1.3).foregroundStyle(Color(glowHex: 0xC0577F))
             }
-            Text("\(Text("\(g.title) hasn't had a session in \(g.daysSinceLastSession()) days.").foregroundStyle(Glow.bad)) Rest it for now?")
+            Text("\(Text("\(g.title) hasn't had a session in \(g.daysSinceLastSession()) days.").foregroundStyle(Glow.bad)) Pause it for now?")
                 .font(Glow.body(16, weight: .heavy))
             Text("It leaves Today and your numbers. One tap brings it back, history intact.")
                 .font(Glow.body(12.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
             HStack(spacing: 8) {
                 Button { withAnimation(.snappy) { _ = rested.insert(g.id) } } label: {
-                    Text("Rest it").font(Glow.body(13.5, weight: .heavy)).foregroundStyle(Glow.onInk)
+                    Text("Pause it").font(Glow.body(13.5, weight: .heavy)).foregroundStyle(Glow.onInk)
                         .padding(.horizontal, 16).padding(.vertical, 10)
                         .background(Glow.ink, in: Capsule())
                 }
-                Button("Keep it ticking") { withAnimation(.snappy) { _ = keptTicking.insert(g.id) } }
+                Button("Keep it") { withAnimation(.snappy) { _ = keptTicking.insert(g.id) } }
                     .font(Glow.body(13.5, weight: .heavy)).foregroundStyle(Glow.inkSoft)
             }
             .buttonStyle(.plain)
@@ -428,7 +428,7 @@ struct WeeklyReviewV2View: View {
         VStack(alignment: .leading, spacing: 4) {
             Text("SUNDAY REVIEW · STEP 3 OF 3").font(Glow.label(10.5)).tracking(1.4).opacity(0.9)
             Text("Targets").font(Glow.heading(26))
-            Text("Only for your focus goals. The rest tick over without one.").font(Glow.body(13.5, weight: .regular)).opacity(0.95)
+            Text("Only for your priorities. The rest don't need one.").font(Glow.body(13.5, weight: .regular)).opacity(0.95)
         }
         .foregroundStyle(.white)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -437,7 +437,7 @@ struct WeeklyReviewV2View: View {
 
         let focusGoals = active.filter { focusSet.contains($0.id) }
         if focusGoals.isEmpty {
-            Text("No focus goals picked — everything ticks over next week.")
+            Text("No priorities picked. Everything waits for spare time next week.")
                 .font(Glow.body(13, weight: .regular)).foregroundStyle(Glow.inkSoft)
         }
         ForEach(focusGoals, id: \.id) { goal in
@@ -470,7 +470,7 @@ struct WeeklyReviewV2View: View {
     private var bottomBar: some View {
         VStack(spacing: 8) {
             if step == 2 && focusSet.count > 5 {
-                Text("\(focusSet.count) focus goals — more than 5 rarely sticks")
+                Text("\(focusSet.count) priorities. More than 5 rarely sticks")
                     .font(Glow.body(12, weight: .bold)).foregroundStyle(Color(glowHex: 0xB7791F))
             }
             Button {
@@ -478,10 +478,10 @@ struct WeeklyReviewV2View: View {
                     if step < 3 { step += 1 } else { finish() }
                 }
             } label: {
-                Text(step == 1 ? "Next: focus" : step == 2 ? "Next: targets · \(focusSet.count) in focus" : "Save the week")
+                Text(step == 1 ? "Next: priorities" : step == 2 ? "Next: targets · \(focusSet.count) picked" : "Save the week")
                     .font(Glow.body(15, weight: .heavy)).tracking(0.4)
                     .foregroundStyle(Glow.onInk)
-                    .frame(maxWidth: .infinity).frame(height: 56)
+                    .frame(maxWidth: .infinity).frame(minHeight: 56)
                     .background(Glow.ink, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
             }
             .buttonStyle(.plain)

@@ -65,7 +65,7 @@ struct GoalEditorCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 20))
         .background(
             RoundedRectangle(cornerRadius: 20)
-                .fill(Color(.systemBackground))
+                .fill(Surface.card)
                 .shadow(color: .black.opacity(0.06), radius: 16, x: 0, y: 4)
         )
         .animation(.spring(response: 0.35, dampingFraction: 0.85), value: isExpanded)
@@ -483,7 +483,7 @@ struct GoalEditorCard: View {
                             .frame(height: 42)
                             .background(
                                 RoundedRectangle(cornerRadius: 10)
-                                    .fill(on ? AnyShapeStyle(themeColor) : AnyShapeStyle(Color(.tertiarySystemFill)))
+                                    .fill(on ? AnyShapeStyle(themeColor) : AnyShapeStyle(Surface.fill))
                             )
                     }
                     .buttonStyle(.plain)
@@ -551,7 +551,7 @@ struct GoalEditorCard: View {
                 .font(.system(size: 15, weight: .bold))
                 .foregroundStyle(enabled ? themeColor : Color.secondary.opacity(0.4))
                 .frame(width: 44, height: 44)
-                .background(Circle().fill(enabled ? themeColor.opacity(0.15) : Color(.tertiarySystemFill)))
+                .background(Circle().fill(enabled ? themeColor.opacity(0.15) : Surface.fill))
         }
         .buttonStyle(.plain)
         .disabled(!enabled)
@@ -576,7 +576,7 @@ struct GoalEditorCard: View {
                         .padding(.vertical, 8)
                         .background(
                             RoundedRectangle(cornerRadius: 9)
-                                .fill(on ? AnyShapeStyle(themeColor) : AnyShapeStyle(Color(.tertiarySystemFill)))
+                                .fill(on ? AnyShapeStyle(themeColor) : AnyShapeStyle(Surface.fill))
                         )
                 }
                 .buttonStyle(.plain)
@@ -609,7 +609,7 @@ struct GoalEditorCard: View {
             .padding(.vertical, 12)
             .background(
                 RoundedRectangle(cornerRadius: 13, style: .continuous)
-                    .fill(on ? AnyShapeStyle(themeColor) : AnyShapeStyle(Color(.tertiarySystemFill)))
+                    .fill(on ? AnyShapeStyle(themeColor) : AnyShapeStyle(Surface.fill))
             )
         }
         .buttonStyle(.plain)
@@ -831,7 +831,7 @@ struct GoalEditorCard: View {
                                 }
                             } label: {
                                 RoundedRectangle(cornerRadius: 10)
-                                    .fill(isSelected ? themeColor.opacity(0.15) : Color(.tertiarySystemFill))
+                                    .fill(isSelected ? themeColor.opacity(0.15) : Surface.fill)
                                     .frame(width: 44, height: 44)
                                     .overlay {
                                         Image(systemName: icon)
@@ -917,7 +917,7 @@ struct RecommendWhenCard: View {
             .padding(20)
             .background(
                 RoundedRectangle(cornerRadius: 20)
-                    .fill(Color(.systemBackground))
+                    .fill(Surface.card)
             )
         }
         .buttonStyle(.plain)
@@ -1018,7 +1018,7 @@ struct RecommendWhenCard: View {
         .padding(.vertical, 6)
         .background(
             RoundedRectangle(cornerRadius: 8)
-                .fill(Color(.tertiarySystemFill))
+                .fill(Surface.fill)
         )
     }
 }
@@ -1045,7 +1045,7 @@ struct SettingsEditorCard: View {
         .padding(.vertical, 16)
         .background(
             RoundedRectangle(cornerRadius: 20)
-                .fill(Color(.systemBackground))
+                .fill(Surface.card)
         )
         .sheet(isPresented: $showingHealthKitBrowser) {
             HealthKitMetricsBrowserView(
@@ -1122,7 +1122,7 @@ struct SettingsEditorCard: View {
                         .padding(.vertical, 7)
                         .background(
                             Capsule()
-                                .fill(Color(.tertiarySystemFill))
+                                .fill(Surface.fill)
                         )
                     }
                     
@@ -1273,7 +1273,7 @@ struct NotesChecklistCard: View {
         }
         .background(
             RoundedRectangle(cornerRadius: 20)
-                .fill(Color(.systemBackground))
+                .fill(Surface.card)
         )
     }
     
@@ -1302,7 +1302,7 @@ struct NotesChecklistCard: View {
                         .background {
                             if selectedTab == tab {
                                 Capsule()
-                                    .fill(Color(.tertiarySystemFill))
+                                    .fill(Surface.fill)
                                     .matchedGeometryEffect(id: "activeTab", in: tabAnimation)
                             }
                         }
@@ -1325,7 +1325,7 @@ struct NotesChecklistCard: View {
                 .padding(12)
                 .background(
                     RoundedRectangle(cornerRadius: 12)
-                        .fill(Color(.tertiarySystemFill))
+                        .fill(Surface.fill)
                 )
             
             HStack(spacing: 8) {
@@ -1339,7 +1339,7 @@ struct NotesChecklistCard: View {
             .padding(12)
             .background(
                 RoundedRectangle(cornerRadius: 12)
-                    .fill(Color(.tertiarySystemFill))
+                    .fill(Surface.fill)
             )
             
             Spacer(minLength: 0)
@@ -1609,7 +1609,7 @@ struct NotesChecklistCard: View {
                             .font(.caption.weight(.medium))
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(addMode == mode ? Color(.tertiarySystemFill) : Color.clear, in: RoundedRectangle(cornerRadius: 6))
+                            .background(addMode == mode ? Surface.fill : Color.clear, in: RoundedRectangle(cornerRadius: 6))
                             .foregroundStyle(addMode == mode ? .primary : .secondary)
                     }
                     .buttonStyle(.plain)
@@ -1763,7 +1763,7 @@ struct GoalEditorCardPreview: View {
                 .padding(.top, 20)
                 .padding(.bottom, 120)
             }
-            .background(Color(.secondarySystemBackground))
+            .background(Surface.editorPage)
             
             // Bottom navigation bar
             bottomBar
@@ -1794,7 +1794,7 @@ struct GoalEditorCardPreview: View {
                             .frame(width: 44, height: 44)
                             .background(
                                 RoundedRectangle(cornerRadius: 12)
-                                    .fill(Color(.tertiarySystemFill))
+                                    .fill(Surface.fill)
                             )
                     }
                     .buttonStyle(.plain)
@@ -1826,7 +1826,7 @@ struct GoalEditorCardPreview: View {
             .padding(.horizontal, 16)
             .padding(.vertical, 12)
         }
-        .background(Color(.systemBackground))
+        .background(Surface.card)
     }
     
     private func section<Content: View>(number: Int, title: String, @ViewBuilder content: () -> Content) -> some View {

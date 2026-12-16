@@ -165,8 +165,10 @@ struct BottomAccessoryToastView: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .background(backgroundColor, in: RoundedRectangle(cornerRadius: 14))
-        .task {
-            try? await Task.sleep(nanoseconds: 4_000_000_000)
+        .task(id: config.id) {
+            // Longer when there's something to take back.
+            try? await Task.sleep(for: .seconds(config.showUndo ? 7 : 4))
+            guard !Task.isCancelled else { return }
             onDismiss()
         }
     }

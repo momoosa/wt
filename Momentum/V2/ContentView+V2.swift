@@ -62,6 +62,10 @@ extension ContentView {
         // Completion island (README §20)
         .onAppear {
             CompletionIsland.shared.onAction = { action, toast in
+                if action == .undo, let id = toast.sessionID, let session = sessions.first(where: { $0.id == id }) {
+                    withAnimation { V2Tick.undoLast(session, context: modelContext) }
+                    return
+                }
                 guard action == .stop, let id = toast.sessionID,
                       timerManager?.activeSession?.id == id,
                       let session = cachedFilteredSessions.first(where: { $0.id == id }) else { return }
@@ -163,7 +167,7 @@ extension ContentView {
                     navigation.selectedSession = nil
                 }
             )
-            .tint(session.glowTheme.ink)
+            .tint(session.glowTheme.accent)
             .environment(goalStore)
         }
     }
@@ -179,12 +183,16 @@ extension ContentView {
         if let goal = session.goal, goal.isTickGoal {
             NudgeLedger.shared.resolve(goalID: goal.id, outcome: .started)
             V2Tick.log(session, context: modelContext)
-            if case .countPerDay? = goal.cardStatus().kind, let toast = CompletionIsland.toast(for: session, now: .now) {
+            if case .countPerDay? = goal.cardStatus().kind, var toast = CompletionIsland.toast(for: session, now: .now) {
+                toast.actions = [.undo]
                 CompletionIsland.shared.show(toast)   // dots fill in the island (haptic included)
             } else {
                 UINotificationFeedbackGenerator().notificationOccurred(.success)
-                NotificationCenter.default.post(name: NSNotification.Name("ShowToast"),
-                                                object: "\(goal.title) · \(goal.cardStatus().line)")
+                withAnimation {
+                    navigation.toastConfig = ToastConfig(message: "\(goal.title) · \(goal.cardStatus().line)", showUndo: true) {
+                        withAnimation { V2Tick.undoLast(session, context: modelContext) }
+                    }
+                }
             }
             return
         }
@@ -193,6 +201,20 @@ extension ContentView {
         handleTimerToggle(for: session)
         if !wasRunning, timerManager?.activeSession?.id == session.id {
             navigation.showNowPlaying = true
+        }
+    }
+
+    /// After adding time by hand: says what was added and takes it back on Undo.
+    func offerUndo(of entry: HistoricalSession, in session: GoalSession) {
+        let minutes = EditorFormat.minutes(max(1, Int((entry.duration / 60).rounded())))
+        withAnimation {
+            navigation.toastConfig = ToastConfig(message: "Added \(minutes) to \(session.title)", showUndo: true) {
+                withAnimation {
+                    session.day?.historicalSessions?.removeAll { $0.id == entry.id }
+                    modelContext.delete(entry)
+                }
+                modelContext.safeSave()
+            }
         }
     }
 

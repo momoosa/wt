@@ -164,7 +164,7 @@ private struct WelcomeV2: View {
                     Button(action: onTypeOwn) {
                         Text("Something else")
                             .font(Glow.body(14, weight: .bold))
-                            .frame(width: cardW, height: 70)
+                            .frame(width: cardW).frame(minHeight: 70)
                             .overlay(RoundedRectangle(cornerRadius: 18).strokeBorder(.white.opacity(0.4), style: StrokeStyle(lineWidth: 1.5, dash: [5])))
                     }
                     .buttonStyle(.plain)
@@ -172,7 +172,7 @@ private struct WelcomeV2: View {
             }
             .offset(x: x - period + CGFloat(row) * 40)
         }
-        .frame(height: 70)
+        .frame(minHeight: 70)
     }
 
     private func card(_ s: OnboardingSuggestion, width: CGFloat) -> some View {
@@ -186,7 +186,7 @@ private struct WelcomeV2: View {
         }
         .foregroundStyle(s.theme.ink)
         .padding(.horizontal, 14)
-        .frame(width: width, height: 70)
+        .frame(width: width).frame(minHeight: 70)
         .background(s.theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
     }
 
@@ -519,7 +519,7 @@ private struct RankingPhone: View {
             let m = morphMoments[idx]
             VStack(alignment: .leading, spacing: 8) {
                 Text(m.type).font(Glow.label(8)).tracking(1.2).opacity(0.6)
-                Text(m.time).font(.system(size: 26, weight: .heavy)).monospacedDigit()
+                Text(m.time).font(Glow.text(26, weight: .heavy)).monospacedDigit()
                 Text(m.name).font(Glow.heading(13)).lineLimit(1)
                 Text(m.place).font(Glow.body(10)).opacity(0.7).lineLimit(1)
                 ForEach(m.order, id: \.self) { gi in

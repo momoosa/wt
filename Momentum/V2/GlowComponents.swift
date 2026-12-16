@@ -112,6 +112,19 @@ extension CatchUpTag {
     }
 }
 
+/// Side by side, or stacked when larger text leaves no room.
+struct FittingRow<Content: View>: View {
+    var spacing: CGFloat = 6
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: spacing) { content }
+            VStack(alignment: .leading, spacing: 4) { content }
+        }
+    }
+}
+
 struct GlowChip: View {
     let text: String
     var systemImage: String? = nil

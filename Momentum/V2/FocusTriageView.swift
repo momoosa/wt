@@ -51,13 +51,13 @@ struct FocusTriageView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     Text(CapacityModel.load(active, states: allFocus) > capacity.freeMinutes
-                         ? "That's not a willpower problem. Together they ask for more time than your week had."
-                         : "They fit in your week for now. A smaller focus still makes the ones that matter stand out.")
+                         ? "That's not a willpower problem. Together they need more time than your week had."
+                         : "They fit in your week for now. Fewer priorities still make the ones that matter stand out.")
                         .font(Glow.body(15, weight: .regular)).foregroundStyle(Glow.inkSoft)
                     CapacityMeter(load: CapacityModel.load(active, states: allFocus), free: capacity.freeMinutes,
                                   freeLabel: capacity.freeLabel, everything: true)
                         .padding(16).glowCard(radius: 18)
-                    Text("Pick a few to \(Text("focus").fontWeight(.heavy)) on this week. The rest \(Text("tick over").fontWeight(.heavy)) — they still show up when a moment fits, just without catch-up or nudges. Anything stale can \(Text("rest").fontWeight(.heavy)).")
+                    Text("Pick a few \(Text("priorities").fontWeight(.heavy)) for this week. The rest show up \(Text("when there's time").fontWeight(.heavy)), without reminders or catch-up. Anything you've drifted from can be \(Text("paused").fontWeight(.heavy)).")
                         .font(Glow.body(14, weight: .regular))
                     VStack(spacing: 0) {
                         ForEach([GoalFocus.focus, .tickingOver, .resting], id: \.self) { s in
@@ -75,7 +75,7 @@ struct FocusTriageView: View {
                 .padding(.top, 10)
             }
             VStack(spacing: 12) {
-                cta("Suggest a focus", sunset: true) {
+                cta("Suggest priorities", sunset: true) {
                     let c = active.compactMap { candidates[$0.id] }
                     states = FocusPlanner.suggest(c, freeMinutes: capacity.freeMinutes)
                     step = 1
@@ -95,7 +95,7 @@ struct FocusTriageView: View {
 
     private var pick: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header(eyebrow: "SUGGESTED · TAP A LABEL TO MOVE IT", title: "This week's focus")
+            header(eyebrow: "SUGGESTED · TAP A LABEL TO MOVE IT", title: "This week's priorities")
             CapacityMeter(load: load, free: capacity.freeMinutes, freeLabel: capacity.freeLabel, compact: true)
                 .padding(14).glowCard(radius: 18)
                 .padding(.horizontal, 20).padding(.top, 10)
@@ -122,7 +122,7 @@ struct FocusTriageView: View {
                 .padding(.horizontal, 20)
                 .padding(.vertical, 8)
             }
-            cta("Use this focus · \(count(.focus)) goals") { step = 2 }
+            cta("Use these · \(count(.focus)) \(count(.focus) == 1 ? "priority" : "priorities")") { step = 2 }
                 .padding(.horizontal, 20)
                 .padding(.vertical, 10)
                 .background(Glow.paper)
@@ -167,13 +167,13 @@ struct FocusTriageView: View {
                 .background(Glow.accent, in: Circle())
                 .padding(.bottom, 20)
             Text("A week that fits.").font(Glow.heading(30)).tracking(-0.8)
-            Text("\(Text("\(count(.focus)) focus").foregroundStyle(Glow.ink).fontWeight(.heavy)) goals lead Today. \(Text("\(count(.tickingOver))").foregroundStyle(Glow.ink).fontWeight(.heavy)) tick over when a moment fits. \(Text("\(count(.resting))").foregroundStyle(Glow.ink).fontWeight(.heavy)) are resting — nothing lost.")
+            Text("\(Text("\(count(.focus))").foregroundStyle(Glow.ink).fontWeight(.heavy)) \(count(.focus) == 1 ? "priority leads" : "priorities lead") Today. \(Text("\(count(.tickingOver))").foregroundStyle(Glow.ink).fontWeight(.heavy)) for when there's time. \(Text("\(count(.resting))").foregroundStyle(Glow.ink).fontWeight(.heavy)) paused, with nothing lost.")
                 .font(Glow.body(15, weight: .regular)).foregroundStyle(Glow.inkSoft)
                 .padding(.top, 10)
             CapacityMeter(load: load, free: capacity.freeMinutes, freeLabel: capacity.freeLabel, compact: true)
                 .padding(16).glowCard(radius: 18)
                 .padding(.top, 20)
-            Text("Focus rotates in the Sunday review, so everything gets its turn over a month.")
+            Text("Priorities rotate in the Sunday review, so everything gets its turn over a month.")
                 .font(Glow.body(13, weight: .regular)).foregroundStyle(Glow.inkSoft)
                 .padding(.top, 16)
             Spacer()
@@ -203,7 +203,7 @@ struct FocusTriageView: View {
         Button(action: action) {
             Text(title).font(Glow.body(15, weight: .heavy)).tracking(0.4)
                 .foregroundStyle(sunset ? .white : Glow.onInk)
-                .frame(maxWidth: .infinity).frame(height: 56)
+                .frame(maxWidth: .infinity).frame(minHeight: 56)
                 .background(sunset ? AnyShapeStyle(Glow.accent) : AnyShapeStyle(Glow.ink),
                             in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }

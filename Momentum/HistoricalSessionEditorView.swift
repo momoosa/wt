@@ -77,6 +77,7 @@ struct HistoricalSessionEditorView: View {
                     }
                 }
             }
+            .sharedForm()
             .navigationTitle(isNewSession ? "New Session" : "Edit Session")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {

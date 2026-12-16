@@ -379,7 +379,10 @@ final class IntervalTimerManager {
     /// Brings the routine up to the current time, through every step that ended
     /// since the last look. Counter steps hold until the user finishes them.
     func catchUp() {
-        let time = now()
+        catchUp(to: now())
+    }
+
+    private func catchUp(to time: Date) {
         // Timers can fire a touch early; don't wait another second for the last bit.
         while let end = deadline, end.timeIntervalSince(time) < 0.3 {
             if phase == .playing {
@@ -457,6 +460,108 @@ final class IntervalTimerManager {
         
         // The break is over: a firm buzz as the next step starts.
         if !quiet { HapticFeedbackManager.trigger(.heavy) }
+    }
+
+    // MARK: - Saving and restoring
+
+    /// Where the routine is, for picking it up after the app was closed.
+    struct Saved: Codable, Equatable {
+        enum Phase: String, Codable { case playing, paused, transition, completed }
+        var sessionID: UUID
+        var phase: Phase
+        var index: Int
+        var deadline: Date?
+        var secondsRemaining: Int
+        var done: [Bool]
+        var counts: [Int]
+        var savedAt: Date
+        /// The session's timed total when this was saved, to tell how much it ran since.
+        var sessionElapsed: TimeInterval
+    }
+
+    func saved(sessionID: UUID, sessionElapsed: TimeInterval) -> Saved? {
+        let saved: Saved.Phase
+        switch phase {
+        case .idle: return nil
+        case .playing: saved = .playing
+        case .paused: saved = .paused
+        case .transition: saved = .transition
+        case .completed: saved = .completed
+        }
+        return Saved(sessionID: sessionID, phase: saved, index: currentIntervalIndex, deadline: deadline,
+                     secondsRemaining: secondsRemaining, done: intervalSessions.map(\.isCompleted),
+                     counts: intervalSessions.map(\.elapsedSeconds), savedAt: now(), sessionElapsed: sessionElapsed)
+    }
+
+    /// Puts the routine back where it was, moved on by however long the session has run
+    /// since. False when the routine has changed and can't be matched up.
+    @discardableResult
+    func restore(_ saved: Saved, sessions: [IntervalSession], sessionElapsed: TimeInterval, isPaused: Bool) -> Bool {
+        guard !sessions.isEmpty, saved.done.count == sessions.count, saved.counts.count == sessions.count,
+              sessions.indices.contains(saved.index) else { return false }
+        stopTimer()
+        intervalSessions = sessions
+        for (i, session) in sessions.enumerated() {
+            session.isCompleted = saved.done[i]
+            session.elapsedSeconds = saved.counts[i]
+        }
+        currentIntervalIndex = saved.index
+        secondsRemaining = saved.secondsRemaining
+        deadline = nil
+        let time = now()
+        switch saved.phase {
+        case .completed:
+            phase = .completed
+        case .paused:
+            phase = .paused
+            if !isPaused { resume() }
+        case .playing, .transition:
+            phase = saved.phase == .playing ? .playing : .transition
+            // Time the session was paused doesn't count towards the step.
+            let ran = max(0, sessionElapsed - saved.sessionElapsed)
+            let idle = max(0, time.timeIntervalSince(saved.savedAt) - ran)
+            deadline = saved.deadline?.addingTimeInterval(idle)
+            catchUp(to: time)
+            if isPaused { pause() } else if isActive { startTimer() }
+        }
+        onPhaseChange?(phase)
+        onStepChange?()
+        return true
+    }
+
+    // MARK: - Alerts while the phone is locked
+
+    struct Alert: Equatable {
+        var date: Date
+        var title: String
+        var body: String
+    }
+
+    /// When each coming step ends, up to the next one that waits for the user.
+    func upcomingAlerts(limit: Int = 20) -> [Alert] {
+        guard let deadline, phase == .playing || phase == .transition else { return [] }
+        var alerts: [Alert] = []
+        var index = currentIntervalIndex
+        var end = deadline
+        if phase == .transition {
+            guard let interval = currentInterval, !interval.isCounter else { return [] }
+            end = deadline.addingTimeInterval(TimeInterval(interval.durationSeconds))
+        }
+        while alerts.count < limit, intervalSessions.indices.contains(index),
+              let interval = intervalSessions[index].interval {
+            guard intervalSessions.indices.contains(index + 1), let next = intervalSessions[index + 1].interval else {
+                alerts.append(Alert(date: end, title: "\(interval.name) done", body: "That's the whole routine."))
+                break
+            }
+            let amount = next.isCounter ? (next.repsTarget.map { EditorFormat.reps($0) } ?? "")
+                                        : EditorFormat.seconds(next.durationSeconds)
+            alerts.append(Alert(date: end, title: "\(interval.name) done",
+                                body: "Next: \(next.name)\(amount.isEmpty ? "" : " · \(amount)")"))
+            if next.isCounter { break }
+            index += 1
+            end = end.addingTimeInterval(TimeInterval(transitionDuration + next.durationSeconds))
+        }
+        return alerts
     }
 
     // MARK: - Live Activity

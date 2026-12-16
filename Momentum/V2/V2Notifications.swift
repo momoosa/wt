@@ -2,8 +2,8 @@
 //  V2Notifications.swift
 //  Momentum — v2 design
 //
-//  Two notifications that aren't nudges: the morning overview, and "done for today"
-//  when a running session reaches its amount. Both are scheduled ahead of time, since
+//  Notifications that aren't nudges: the morning overview, interval ends, and "done for today"
+//  when a running session reaches its amount. All are scheduled ahead of time, since
 //  the app is usually suspended when they're due.
 //
 
@@ -14,10 +14,12 @@ import MomentumKit
 enum V2Notifications {
     private static let goalDoneID = "v2-goal-done"
     private static let overviewPrefix = "v2-overview-"
+    private static let intervalPrefix = "v2-interval-"
+    private static let intervalLimit = 20
     private static var center: UNUserNotificationCenter { .current() }
 
     static func isOwn(_ identifier: String) -> Bool {
-        identifier == goalDoneID || identifier.hasPrefix(overviewPrefix)
+        identifier == goalDoneID || identifier.hasPrefix(intervalPrefix) || identifier.hasPrefix(overviewPrefix)
     }
 
     // MARK: Settings
@@ -47,6 +49,11 @@ enum V2Notifications {
         set { UserDefaults.v2.set(newValue, forKey: "v2.goalDoneEnabled") }
     }
 
+    static var intervalAlertsEnabled: Bool {
+        get { UserDefaults.v2.object(forKey: "v2.intervalAlertsEnabled") as? Bool ?? true }
+        set { UserDefaults.v2.set(newValue, forKey: "v2.intervalAlertsEnabled") }
+    }
+
     static func requestPermission() async {
         _ = try? await center.requestAuthorization(options: [.alert, .sound, .badge])
     }
@@ -67,6 +74,28 @@ enum V2Notifications {
 
     static func cancelGoalDone() {
         center.removePendingNotificationRequests(withIdentifiers: [goalDoneID])
+    }
+
+    // MARK: Interval ends
+
+    /// Replaces the routine's alerts. The app is suspended when the phone is locked, so
+    /// these are what tells you a step is over; with the app open they stay silent.
+    static func scheduleIntervals(_ alerts: [IntervalTimerManager.Alert], now: Date = .now) {
+        let ids = (0..<intervalLimit).map { intervalPrefix + "\($0)" }
+        center.removePendingNotificationRequests(withIdentifiers: ids)
+        center.removeDeliveredNotifications(withIdentifiers: ids)
+        guard intervalAlertsEnabled else { return }
+        for (id, alert) in zip(ids, alerts) {
+            let delay = alert.date.timeIntervalSince(now)
+            guard delay > 0.5 else { continue }
+            let content = UNMutableNotificationContent()
+            content.title = alert.title
+            content.body = alert.body
+            content.sound = .default
+            content.threadIdentifier = "v2-intervals"
+            center.add(UNNotificationRequest(identifier: id, content: content,
+                                             trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)))
+        }
     }
 
     // MARK: Daily overview

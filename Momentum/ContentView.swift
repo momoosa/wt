@@ -243,6 +243,7 @@ struct ContentView: View {
                 onTimerToggle: { session in handleTimerToggle(for: session) },
                 onShowPlannerSheet: { navigation.showPlannerSheet = true }
             )
+            .dynamicTypeSize(...DynamicTypeSize.xLarge)
         }
         // Toast overlay for when there's no bottom bar
         .overlay(alignment: .bottom) {
@@ -282,6 +283,7 @@ struct ContentView: View {
         .onChange(of: viewModel.isSyncingHealthKit) { _, newValue in
             sessionActions.isSyncingHealthKit = newValue
         }
+        .background { searchHooks }
         .onChange(of: scenePhase) { oldPhase, newPhase in
             if newPhase == .active { v2BecameActive() }
             // Leaving: tomorrow's overview reflects whatever changed while the app was open.
@@ -1003,7 +1005,9 @@ struct ContentView: View {
     @ViewBuilder
     private func manualLogSheet(for session: GoalSession) -> some View {
         if useV2Design, let goal = session.goal {
-            EntryEditorV2(adding: session, goal: goal, day: day)
+            EntryEditorV2(adding: session, goal: goal, day: day, onAdded: { entry in
+                offerUndo(of: entry, in: session)
+            })
         } else {
             ManualLogSheet(session: session, day: day)
                 .presentationDetents([.medium])

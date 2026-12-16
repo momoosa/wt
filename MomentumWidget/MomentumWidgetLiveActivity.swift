@@ -233,6 +233,7 @@ struct MomentumWidgetLiveActivity: Widget {
         ActivityConfiguration(for: MomentumWidgetAttributes.self) { context in
             let model = ActivityModel(context)
             LiveActivityLockScreenView(model: model)
+                .dynamicTypeSize(.large)
                 .activityBackgroundTint(model.theme.stops[1])
                 .activitySystemActionForegroundColor(model.theme.ink)
         } dynamicIsland: { context in
@@ -254,10 +255,12 @@ struct MomentumWidgetLiveActivity: Widget {
                         Text(model.detail)
                             .font(Glow.body(12.5, weight: .bold)).foregroundStyle(.white.opacity(0.65)).lineLimit(1)
                     }
+                    .dynamicTypeSize(.large)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 DynamicIslandExpandedRegion(.trailing) {
                     ActivityTimer(model: model)
+                        .dynamicTypeSize(.large)
                         .font(Glow.heading(compact ? 21 : 24)).foregroundStyle(light)
                         .frame(width: compact ? 76 : 88, height: top, alignment: .trailing)
                         .padding(.trailing, 4)
@@ -277,6 +280,7 @@ struct MomentumWidgetLiveActivity: Widget {
                             ActivityControls(model: model, size: compact ? 32 : 40, solid: light, onSolid: model.theme.ink, quiet: .white.opacity(0.16))
                         }
                     }
+                    .dynamicTypeSize(.large)
                     .padding(.horizontal, 4)
                     .padding(.top, compact ? 0 : 6)
                 }
@@ -290,6 +294,7 @@ struct MomentumWidgetLiveActivity: Widget {
                         ActivityTimer(model: model)
                     }
                 }
+                    .dynamicTypeSize(.large)
                     .font(Glow.body(13, weight: .heavy))
                     .foregroundStyle(light)
                     .frame(width: 46, alignment: .trailing)

@@ -191,7 +191,7 @@ struct MomentBuilderView: View {
     private var nameField: some View {
         HStack(alignment: .top, spacing: 8) {
             TextField("A new moment", text: Binding(get: { name }, set: { draft.customName = $0 }), axis: .vertical)
-                .font(.system(size: 25, weight: .heavy)).tracking(-0.6)
+                .font(Glow.text(25, weight: .heavy)).tracking(-0.6)
                 .lineLimit(1...2)
                 .submitLabel(.done)
             if draft.customName != nil {
@@ -225,7 +225,7 @@ struct MomentBuilderView: View {
                 if i > 0 || !draft.stickers.isEmpty { word("and") }
                 // Kept from the list editor — editable there.
                 Button { showList = true } label: {
-                    Text(c.label.lowercased()).font(.system(size: 22, weight: .heavy)).tracking(-0.4)
+                    Text(c.label.lowercased()).font(Glow.text(22, weight: .heavy)).tracking(-0.4)
                         .foregroundStyle(Glow.inkSoft)
                         .padding(.horizontal, 10).padding(.vertical, 3)
                         .background(Glow.paper2, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -250,7 +250,7 @@ struct MomentBuilderView: View {
         }
         return Button { withAnimation(.snappy) { editing = selected ? nil : c.type } } label: {
             Text(text)
-                .font(.system(size: 22, weight: .heavy)).tracking(-0.4)
+                .font(Glow.text(22, weight: .heavy)).tracking(-0.4)
                 .foregroundStyle(selected ? theme.onControl : theme.accent)
                 .padding(.horizontal, 10).padding(.vertical, 3)
                 .background(selected ? theme.control : theme.tint, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
@@ -407,7 +407,7 @@ struct MomentBuilderView: View {
                 .font(Glow.body(15.5, weight: .heavy))
                 .foregroundStyle(.white)
                 .frame(maxWidth: .infinity)
-                .frame(height: 56)
+                .frame(minHeight: 56)
                 .background(draft.hasConditions ? AnyShapeStyle(Glow.accent) : AnyShapeStyle(Glow.paper2),
                             in: RoundedRectangle(cornerRadius: 18, style: .continuous))
         }
