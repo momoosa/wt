@@ -1,10 +1,11 @@
 //
 //  DeviceActivityMonitorExtension.swift
-//  MomentumDeviceActivityMonitor (extension target — see README.md)
+//  MomentumDeviceActivityMonitor (see README.md)
 //
 //  Enforces wind-down while Momentum is closed: shields the chosen apps at the
 //  start of the nightly window and lifts the shield at wake-up. Reads the same
-//  App Group settings the app writes (V2Keys.windDown).
+//  App Group settings the app writes (V2Keys.windDown). Also locks the paired apps again when
+//  the minutes earned with a bounty run out.
 //
 
 import DeviceActivity
@@ -30,15 +31,35 @@ final class MomentumDeviceActivityMonitor: DeviceActivityMonitor {
               let settings = load(), settings.enabled,
               let data = settings.restingApps,
               let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) else { return }
-        store.shield.applications = selection.applicationTokens.isEmpty ? nil : selection.applicationTokens
-        store.shield.applicationCategories = selection.categoryTokens.isEmpty ? nil : .specific(selection.categoryTokens)
-        store.shield.webDomains = selection.webDomainTokens.isEmpty ? nil : selection.webDomainTokens
+        shield(store, with: selection)
     }
 
     override func intervalDidEnd(for activity: DeviceActivityName) {
         super.intervalDidEnd(for: activity)
-        guard activity.rawValue == "momentum.winddown" else { return }
-        store.clearAllSettings()
+        switch activity.rawValue {
+        case "momentum.winddown": store.clearAllSettings()
+        case "momentum.bounty": lockPairedApps()
+        default: break
+        }
+    }
+
+    /// Mirrors PairedAppsManager.relock(): everything except the apps of a session under way.
+    private func lockPairedApps() {
+        guard let defaults = UserDefaults(suiteName: appGroup),
+              let pairings = defaults.dictionary(forKey: "v2.pairings") as? [String: Data] else { return }
+        let running = defaults.string(forKey: "ActiveSessionIDV1")
+        let isRunning = running != nil && defaults.string(forKey: "PausedSessionIDV1") != running
+        let unlocked = isRunning ? defaults.string(forKey: "v2.unlockedTheme") : nil
+        for (theme, data) in pairings where theme != unlocked {
+            guard let selection = try? JSONDecoder().decode(FamilyActivitySelection.self, from: data) else { continue }
+            shield(ManagedSettingsStore(named: ManagedSettingsStore.Name(rawValue: "momentum.paired.\(theme)")), with: selection)
+        }
+    }
+
+    private func shield(_ store: ManagedSettingsStore, with selection: FamilyActivitySelection) {
+        store.shield.applications = selection.applicationTokens.isEmpty ? nil : selection.applicationTokens
+        store.shield.applicationCategories = selection.categoryTokens.isEmpty ? nil : .specific(selection.categoryTokens)
+        store.shield.webDomains = selection.webDomainTokens.isEmpty ? nil : selection.webDomainTokens
     }
 
     private func load() -> StoredWindDown? {

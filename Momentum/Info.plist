@@ -7,9 +7,11 @@
 	<key>NSHealthUpdateUsageDescription</key>
 	<string>Momentum will save your tracked sessions to the Health app so your progress is recorded across all your devices.</string>
 	<key>NSRemindersFullAccessUsageDescription</key>
-	<string>Momentum can import your reminders to help you quickly create time-tracked goals based on your existing to-dos.</string>
+	<string>Momentum can turn your reminders into goals, and keep a goal's checklist in sync with a Reminders list you choose.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
 	<string>Momentum uses your location to suggest goals based on current weather conditions.</string>
+	<key>NSCalendarsFullAccessUsageDescription</key>
+	<string>Momentum reads your calendar to suggest goals when you have free time.</string>
 	<key>NSCalendarsUsageDescription</key>
 	<string>Momentum uses your calendar to suggest goals when you have available time</string>
 	<key>NSFamilyControlsUsageDescription</key>

@@ -7,6 +7,8 @@
 //  (tick, add, rename, delete). The checklist card is reused, compact, in Now playing.
 //
 
+import Combine
+import EventKit
 import SwiftUI
 import SwiftData
 import MomentumKit
@@ -185,6 +187,7 @@ enum ChecklistV2 {
         guard !trimmed.isEmpty else { return }
         let item = ChecklistItem(title: trimmed, goal: goal)
         context.insert(item)
+        RemindersSyncService.pushNew(item, goal: goal)
         if goal.checklistItems == nil { goal.checklistItems = [] }
         goal.checklistItems?.append(item)
         if let session { sync(session, context: context) }
@@ -192,6 +195,7 @@ enum ChecklistV2 {
     }
 
     static func delete(_ item: ChecklistItem, session: GoalSession?, context: ModelContext) {
+        RemindersSyncService.deleteReminder(for: item)
         item.goal?.checklistItems?.removeAll { $0.id == item.id }
         context.delete(item)
         if let session { sync(session, context: context) }
@@ -217,8 +221,15 @@ struct ChecklistCardV2: View {
     @State private var renaming: ChecklistItem?
     @State private var renameText = ""
     @FocusState private var addFocused: Bool
+    @State private var sheet: LinkSheet?
+    /// The linked Reminders list; nil until loaded, or if it was deleted.
+    @State private var listName: String?
+    @State private var listColor: Color?
+
+    private enum LinkSheet: Identifiable { case link, paywall; var id: Self { self } }
 
     private var theme: GlowTheme { goal.glowTheme }
+    private var isLinked: Bool { goal.linkedRemindersListID != nil }
 
     /// Today's ticks in the goal's item order, grouped by section name.
     private var ticks: [ChecklistItemSession] {
@@ -254,16 +265,37 @@ struct ChecklistCardV2: View {
                 ForEach(groups[name] ?? [], id: \.id) { tick in row(tick) }
             }
 
-            if !compact { addRow }
+            if !compact {
+                addRow
+                remindersRow
+            }
         }
         .padding(16)
         .glowCard(radius: 18)
         .onAppear { ChecklistV2.sync(session, context: modelContext) }
+        .task(id: goal.linkedRemindersListID) { await syncReminders() }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).receive(on: RunLoop.main)) { _ in
+            Task { await syncReminders() }
+        }
+        .sheet(item: $sheet) { sheet in
+            switch sheet {
+            case .link:
+                RemindersListLinkSheet(goal: goal, session: session)
+                    .presentationDetents([.medium, .large])
+                    .presentationDragIndicator(.visible)
+            case .paywall:
+                PremiumPaywallSheet()
+            }
+        }
         .alert("Rename item", isPresented: Binding(get: { renaming != nil }, set: { if !$0 { renaming = nil } })) {
             TextField("Item", text: $renameText)
             Button("Save") {
                 let t = renameText.trimmingCharacters(in: .whitespacesAndNewlines)
-                if let item = renaming, !t.isEmpty { item.title = t; _ = modelContext.safeSave() }
+                if let item = renaming, !t.isEmpty {
+                    item.title = t
+                    RemindersSyncService.pushTitle(item)
+                    _ = modelContext.safeSave()
+                }
                 renaming = nil
             }
             Button("Cancel", role: .cancel) { renaming = nil }
@@ -299,7 +331,7 @@ struct ChecklistCardV2: View {
         .contextMenu {
             if !compact, let item = tick.checklistItem {
                 Button("Rename", systemImage: "pencil") { renameText = item.title; renaming = item }
-                Button("Delete", systemImage: "trash", role: .destructive) {
+                Button(item.remindersIdentifier == nil ? "Delete" : "Delete from Reminders too", systemImage: "trash", role: .destructive) {
                     withAnimation { ChecklistV2.delete(item, session: session, context: modelContext) }
                 }
             }
@@ -317,6 +349,53 @@ struct ChecklistCardV2: View {
                 .onSubmit(add)
         }
         .padding(.top, 8)
+    }
+
+    /// "Link a Reminders list", or the linked list with its options.
+    @ViewBuilder
+    private var remindersRow: some View {
+        let isPro = SubscriptionManager.shared.isSubscribed
+        Group {
+            if isLinked {
+                Menu {
+                    Button("Change list", systemImage: "arrow.left.arrow.right") { sheet = isPro ? .link : .paywall }
+                    Button("Unlink", systemImage: "link.badge.minus", role: .destructive) {
+                        RemindersSyncService.unlinkList(from: goal, context: modelContext)
+                    }
+                } label: {
+                    HStack(spacing: 10) {
+                        Circle().fill(listColor ?? Glow.inkDim).frame(width: 10, height: 10).frame(width: 20)
+                        Text(listName.map { "Reminders list: \($0)" } ?? "Reminders list not available")
+                            .multilineTextAlignment(.leading)
+                        Spacer(minLength: 0)
+                        Image(systemName: "ellipsis").font(.system(size: 13, weight: .heavy))
+                    }
+                    .contentShape(Rectangle())
+                }
+            } else {
+                Button { sheet = isPro ? .link : .paywall } label: {
+                    HStack(spacing: 10) {
+                        Image(systemName: "link").font(.system(size: 13, weight: .heavy)).frame(width: 20)
+                        Text("Link a Reminders list")
+                        if !isPro { Image(systemName: "lock.fill").font(.system(size: 11, weight: .bold)) }
+                        Spacer(minLength: 0)
+                    }
+                    .contentShape(Rectangle())
+                }
+            }
+        }
+        .buttonStyle(.plain)
+        .font(Glow.body(13))
+        .foregroundStyle(Glow.inkSoft)
+        .padding(.top, 14)
+    }
+
+    private func syncReminders() async {
+        guard isLinked else { return }
+        await RemindersSyncService.syncIfLinked(goal: goal, session: session, context: modelContext)
+        let list = RemindersSyncService.list(for: goal)
+        listName = list?.title
+        listColor = list.map { Color(cgColor: $0.cgColor) }
     }
 
     private func add() {

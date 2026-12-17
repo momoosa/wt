@@ -5,6 +5,7 @@
 //  Sheet for linking a Reminders list to a Goal's checklist.
 //
 
+import Combine
 import SwiftUI
 import EventKit
 import SwiftData
@@ -48,7 +49,7 @@ struct RemindersListLinkSheet: View {
                 Text("Link a Reminders list")
                     .font(.title3.weight(.bold))
                 
-                Text("Its items become this goal's checklist. Tick things off here or in Reminders — they stay in sync.")
+                Text("Its items become this goal's checklist. Tick things off here or in Reminders. Repeating reminders come back on their next day; the rest leave the list once done.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
                     .multilineTextAlignment(.center)
@@ -62,6 +63,19 @@ struct RemindersListLinkSheet: View {
             if isLoading {
                 Spacer()
                 ProgressView()
+                Spacer()
+            } else if !remindersManager.isAuthorized {
+                Spacer()
+                VStack(spacing: 12) {
+                    Text("Momentum needs access to Reminders to link a list.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                    Button("Open Settings") {
+                        if let url = URL(string: UIApplication.openSettingsURLString) { UIApplication.shared.open(url) }
+                    }
+                }
+                .padding(.horizontal, 24)
                 Spacer()
             } else if calendars.isEmpty {
                 Spacer()
@@ -119,8 +133,12 @@ struct RemindersListLinkSheet: View {
             .padding(.bottom, 24)
             .padding(.top, 12)
         }
+        .background(Surface.page.ignoresSafeArea())
         .task {
             await loadCalendars()
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .EKEventStoreChanged).receive(on: RunLoop.main)) { _ in
+            Task { await loadCalendars() }
         }
     }
     
@@ -178,6 +196,7 @@ struct RemindersListLinkSheet: View {
                 }
             }
             .padding(14)
+            .background(Surface.card, in: RoundedRectangle(cornerRadius: 12))
             .background(
                 RoundedRectangle(cornerRadius: 12)
                     .strokeBorder(isSelected ? Color.primary.opacity(0.3) : Color(.systemGray4), lineWidth: isSelected ? 2 : 1)
@@ -189,7 +208,6 @@ struct RemindersListLinkSheet: View {
     // MARK: - Actions
     
     private func loadCalendars() async {
-        isLoading = true
         defer { isLoading = false }
         
         // Always request access to ensure the event store is connected,

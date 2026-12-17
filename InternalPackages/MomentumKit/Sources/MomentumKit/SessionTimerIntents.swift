@@ -26,9 +26,12 @@ public struct MomentumWidgetAttributes: ActivityAttributes {
         /// one runs out while the app is suspended).
         public var step: Step?
         public var nextStep: Step?
+        /// The user's deadline for this goal today.
+        public var finishBy: Date?
         
         public init(elapsedTime: TimeInterval, startDate: Date, isActive: Bool, currentIntervalName: String? = nil,
-                    step: Step? = nil, nextStep: Step? = nil) {
+                    step: Step? = nil, nextStep: Step? = nil, finishBy: Date? = nil) {
+            self.finishBy = finishBy
             self.step = step
             self.nextStep = nextStep
             self.elapsedTime = elapsedTime

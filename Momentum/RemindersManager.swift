@@ -16,6 +16,9 @@ import SwiftData
 class RemindersManager {
     private let eventStore = EKEventStore()
     
+    /// Right after the prompt is answered, `authorizationStatus` can still give the old answer.
+    private var granted = false
+    
     /// Authorization status for reminders access
     var authorizationStatus: EKAuthorizationStatus {
         EKEventStore.authorizationStatus(for: .reminder)
@@ -23,12 +26,16 @@ class RemindersManager {
     
     /// Whether reminders access is granted
     var isAuthorized: Bool {
-        authorizationStatus == .fullAccess
+        granted || authorizationStatus == .fullAccess
     }
     
     /// Request full access to reminders
     func requestAccess() async throws -> Bool {
-        return try await eventStore.requestFullAccessToReminders()
+        let wasAuthorized = isAuthorized
+        granted = try await eventStore.requestFullAccessToReminders()
+        // A store opened before access was given stays empty until it's reset.
+        if granted, !wasAuthorized { eventStore.reset() }
+        return granted
     }
     
     /// Fetch all incomplete reminders
@@ -103,6 +110,17 @@ class RemindersManager {
     /// Save changes to a reminder (e.g. completion status)
     func saveReminder(_ reminder: EKReminder) throws {
         try eventStore.save(reminder, commit: true)
+    }
+    
+    func newReminder(title: String, in list: EKCalendar) -> EKReminder {
+        let reminder = EKReminder(eventStore: eventStore)
+        reminder.title = title
+        reminder.calendar = list
+        return reminder
+    }
+    
+    func deleteReminder(_ reminder: EKReminder) throws {
+        try eventStore.remove(reminder, commit: true)
     }
     
     /// Look up a single reminder by its calendarItemIdentifier

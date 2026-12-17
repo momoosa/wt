@@ -50,6 +50,9 @@ private struct ActivityModel {
     var detail: String {
         if !state.isActive { return "Paused" }
         if let step { return "Step \(step.index + 1) of \(step.total)" }
+        if let deadline = state.finishBy {
+            return (targetText.map { "of \($0) · " } ?? "") + "by \(deadline.formatted(date: .omitted, time: .shortened))"
+        }
         return targetText.map { "of \($0) today" } ?? theme.displayName
     }
 

@@ -26,9 +26,12 @@ public struct WidgetTodaySnapshot: Codable, Equatable, Sendable {
         public var isBehind: Bool
         /// True for the top spots (fits now); false for "Later".
         public var fitsNow: Bool
+        /// The deadline the user gave it ("Finish by").
+        public var finishBy: Date?
 
         public init(goalID: String, sessionID: String, title: String, theme: String, symbol: String,
-                    line: String, fraction: Double, isTick: Bool, isBehind: Bool, fitsNow: Bool) {
+                    line: String, fraction: Double, isTick: Bool, isBehind: Bool, fitsNow: Bool,
+                    finishBy: Date? = nil) {
             self.goalID = goalID
             self.sessionID = sessionID
             self.title = title
@@ -39,6 +42,7 @@ public struct WidgetTodaySnapshot: Codable, Equatable, Sendable {
             self.isTick = isTick
             self.isBehind = isBehind
             self.fitsNow = fitsNow
+            self.finishBy = finishBy
         }
     }
 

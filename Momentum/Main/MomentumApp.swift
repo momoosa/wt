@@ -158,6 +158,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     // Handle notification taps
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
+        if FinishByAlerts.handle(response) { return completionHandler() }
         // v2: launch source for recap rules + notification ledger (no-op when v2 is off)
         UserDefaults.v2.set(response.actionIdentifier == UNNotificationDefaultActionIdentifier
                             ? LaunchSource.notificationBody.rawValue
@@ -407,6 +408,13 @@ struct MomentumApp: App {
             }
             AppLogger.app.info("Opening session: \(sessionID)")
             PendingOpen.shared.target = .session(sessionID)
+            
+        case "start":
+            // momentum://start/{goalID}, from the "Finish by" countdown
+            PendingOpen.shared.target = .start(url.lastPathComponent)
+            
+        case "today":
+            break
             
         case "search":
             // momentum://search

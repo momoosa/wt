@@ -38,8 +38,8 @@ struct V2TodayActionsTests {
     @Test func overviewWording() {
         #expect(V2Notifications.overviewBody([]) == nil)
         #expect(V2Notifications.overviewBody(["Run"]) == "One goal today: Run.")
-        #expect(V2Notifications.overviewBody(["A", "B", "C", "D", "E"])?.hasPrefix("5 goals today: A, B, C") == true)
-        #expect(V2Notifications.overviewBody(["A", "B", "C", "D", "E"])?.contains("2 more") == true)
+        #expect(V2Notifications.overviewBody(["A", "B", "C", "D", "E"])?.hasPrefix("Your top 3: A, B") == true)
+        #expect(V2Notifications.overviewBody(["A", "B", "C", "D", "E"])?.contains("D") == false)
     }
 
     @Test("A Focus moment is active only while its Focus is on")

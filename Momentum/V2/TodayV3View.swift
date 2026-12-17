@@ -15,6 +15,7 @@ struct TodayV3View: View {
     /// Today's sessions, already ranked (ContentView's filtered list).
     let sessions: [GoalSession]
     let activeSessionID: UUID?
+    var isPaused = false
     var weatherText: String?
     var weatherSymbol: String?
     var placeText: String?
@@ -26,6 +27,7 @@ struct TodayV3View: View {
     var onNewGoal: () -> Void = {}
     var onSkip: (GoalSession) -> Void = { _ in }
     var onUnskip: (GoalSession) -> Void = { _ in }
+    var onFinishBy: (GoalSession) -> Void = { _ in }
     var onOpenRecap: () -> Void = {}
     var onCloseRecap: () -> Void = {}
     /// Shared namespace for the card → detail zoom transition.
@@ -34,12 +36,10 @@ struct TodayV3View: View {
     @State private var dayStrip = DayStripModel()
     @State private var momentStore = MomentStore.shared
     @State private var laterStore = LaterStore.shared
+    @State private var finishBy = FinishByStore.shared
     @Environment(\.scenePhase) private var scenePhase
-    /// Where each section starts, in content coordinates ("todayContent").
+    /// Where each section starts, in content coordinates.
     @State private var sectionY: [TodaySection: CGFloat] = [:]
-    @State private var activeSection: TodaySection?
-    /// A tapped pill stays lit until the user scrolls by hand.
-    @State private var tappedSection: TodaySection?
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
@@ -47,8 +47,9 @@ struct TodayV3View: View {
             // One pass per render: every goal's history is scanned once, then reused.
             let snap = TodaySnapshot(sessions: sessions, now: now, dayStrip: dayStrip,
                                      weatherCondition: weatherCondition, moments: momentStore.moments, later: laterStore,
-                                     runningGoalID: sessions.first { $0.id == activeSessionID }?.goal?.id)
-            let sections = TodayPill.pills(for: snap)
+                                     runningGoalID: sessions.first { $0.id == activeSessionID }?.goal?.id,
+                                     promise: finishBy.current)
+            let sections = Self.pills(for: snap)
             ScrollViewReader { proxy in
             ScrollView {
                 VStack(alignment: .leading, spacing: 18) {
@@ -64,12 +65,17 @@ struct TodayV3View: View {
 
                     if let hero = snap.ranked.first {
                         HeroCard(session: hero, status: snap.status[hero.id], isRunning: hero.id == activeSessionID,
+                                 promise: finishBy.promise(for: hero.goal?.id, now: now),
+                                 onFinishBy: finishBy.current == nil ? { onFinishBy(hero) } : nil,
                                  onPlay: { onPlay(hero) })
                             .glowZoomSource(id: hero.id, in: zoomNamespace, radius: 24)
                             .onTapGesture { onOpen(hero) }
-                            .contextMenu { setAsideMenu(hero) }
+                            .contextMenu {
+                                FinishByMenuItems(session: hero) { onFinishBy(hero) }
+                                setAsideMenu(hero)
+                            }
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
-                            .modifier(SectionAnchor(section: .now, positions: $sectionY))
+                            .sectionAnchor(TodaySection.now, in: $sectionY)
                     }
 
                     if snap.ranked.count > 1 {
@@ -80,26 +86,30 @@ struct TodayV3View: View {
                                             onPlay: { onPlay(session) })
                                     .glowZoomSource(id: session.id, in: zoomNamespace, radius: 18)
                                     .onTapGesture { onOpen(session) }
-                                    .contextMenu { setAsideMenu(session) }
+                                    .contextMenu {
+                                        FinishByMenuItems(session: session) { onFinishBy(session) }
+                                        setAsideMenu(session)
+                                    }
                             }
                             if snap.ranked.count == 2 { Color.clear.frame(maxWidth: .infinity) }
                         }
                     }
+
+                    BountyCard()
 
                     if !snap.waiting.isEmpty {
                         let byID = Dictionary(snap.waiting.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
                         let single = snap.laterGroups.count == 1
                         // The first group's pill lands on the "Later" label, so it stays in view.
                         GlowSectionLabel(text: single ? snap.laterGroups[0].title : "Later").padding(.top, 6)
-                            .modifier(SectionAnchor(section: .later(snap.laterGroups.first?.id ?? ""), positions: $sectionY))
+                            .sectionAnchor(TodaySection.later(snap.laterGroups.first?.id ?? ""), in: $sectionY)
                         VStack(alignment: .leading, spacing: 8) {
                             ForEach(snap.laterGroups) { group in
                                 if !single {
                                     let isFirst = group.id == snap.laterGroups.first?.id
                                     LaterGroupHeader(group: group)
                                         .padding(.top, isFirst ? 0 : 8)
-                                        .modifier(SectionAnchor(section: .later(group.id), positions: $sectionY,
-                                                                enabled: !isFirst))
+                                        .sectionAnchor(TodaySection.later(group.id), in: $sectionY, enabled: !isFirst)
                                 }
                                 ForEach(group.ids.compactMap { byID[$0] }) { session in
                                     WaitingRow(session: session, status: snap.status[session.id],
@@ -108,7 +118,10 @@ struct TodayV3View: View {
                                                onPlay: { onPlay(session) })
                                         .glowZoomSource(id: session.id, in: zoomNamespace, radius: 16)
                                         .onTapGesture { onOpen(session) }
-                                        .contextMenu { setAsideMenu(session) }
+                                        .contextMenu {
+                                            FinishByMenuItems(session: session) { onFinishBy(session) }
+                                            setAsideMenu(session)
+                                        }
                                 }
                             }
                         }
@@ -116,7 +129,7 @@ struct TodayV3View: View {
 
                     if !snap.done.isEmpty {
                         GlowSectionLabel(text: "Done today").padding(.top, 6)
-                            .modifier(SectionAnchor(section: .done, positions: $sectionY))
+                            .sectionAnchor(TodaySection.done, in: $sectionY)
                         VStack(spacing: 8) {
                             ForEach(snap.done) { session in
                                 DoneRow(session: session, status: snap.status[session.id],
@@ -162,46 +175,27 @@ struct TodayV3View: View {
                             .frame(maxWidth: .infinity)
                             .padding(.top, 8)
                     }
+
+                    if weatherText?.isEmpty == false {
+                        WeatherCredit().frame(maxWidth: .infinity)
+                    }
                 }
-                .coordinateSpace(.named("todayContent"))
+                .sectionContent()
                 .padding(.horizontal, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 24)
                 .animation(.spring(response: 0.45, dampingFraction: 0.86), value: snap.openIDs)
             }
-            // Highlight the section under the pills (the last one whose top has scrolled up to them).
-            .onScrollGeometryChange(for: TodaySection?.self) { geo in
-                let top = geo.contentOffset.y + geo.contentInsets.top - 8 + 24
-                let present = sections.map(\.section)
-                // Scrolled to the end: the last section can't reach the pills, so it wins.
-                // (containerSize excludes the insets.)
-                let visibleTop = geo.contentOffset.y + geo.contentInsets.top
-                if visibleTop > 4, visibleTop + geo.containerSize.height >= geo.contentSize.height - 2 {
-                    return present.last
-                }
-                return present.last { (sectionY[$0] ?? .infinity) <= top } ?? present.first
-            } action: { _, new in
-                if tappedSection == nil { activeSection = new }
-            }
-            .onScrollPhaseChange { _, phase in
-                if phase == .interacting { tappedSection = nil }
-            }
-            // Pills float over the list, just under the navigation bar; the content margin
-            // keeps the first card (and scroll-to targets) clear of them.
-            .contentMargins(.top, sections.count > 1 ? 46 : 0, for: .scrollContent)
-            .overlay(alignment: .top) {
-                if sections.count > 1 {
-                    TodaySectionPills(pills: sections, active: activeSection ?? sections.first?.section) { section in
-                        tappedSection = section
-                        activeSection = section
-                        withAnimation(.snappy) { proxy.scrollTo(section, anchor: .top) }
-                    }
-                }
-            }
+            .sectionPills(sections, positions: sectionY, proxy: proxy)
             .background(alignment: .top) { SkyBackground(now: now) }
             .background(Glow.paper.ignoresSafeArea())
             .navigationTitle(snap.activeMomentName ?? Self.dayPart(now))
             .navigationSubtitle([placeText, weatherText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            // Minute by minute, and as soon as something changes: finished, run out or still on.
+            .onChange(of: PromiseWatch(promise: finishBy.current, now: now, openIDs: snap.openIDs,
+                                       running: isPaused ? nil : activeSessionID), initial: true) {
+                finishBy.sync(sessions: sessions)
+            }
             // A toast when a goal finishes for the day — whether by timer, a log, ticks or Health.
             .onChange(of: DoneWatch(done: Set(snap.done.map(\.id)), all: Set(sessions.map(\.id)))) { old, new in
                 DoneToast.post(old: old, new: new, sessions: sessions,
@@ -242,6 +236,21 @@ struct TodayV3View: View {
         }
     }
 
+    /// This moment, each Later group, Done today.
+    private static func pills(for snap: TodaySnapshot) -> [SectionPill<TodaySection>] {
+        var pills: [SectionPill<TodaySection>] = []
+        if !snap.ranked.isEmpty {
+            pills.append(SectionPill(id: .now, title: "This moment", symbol: "sparkles", count: snap.ranked.count))
+        }
+        for group in snap.laterGroups {
+            pills.append(SectionPill(id: .later(group.id), title: group.title, symbol: group.symbol, count: group.ids.count))
+        }
+        if !snap.done.isEmpty {
+            pills.append(SectionPill(id: .done, title: "Done today", symbol: "checkmark.circle.fill", count: snap.done.count))
+        }
+        return pills
+    }
+
     /// "Wednesday evening", "Winding down".
     static func dayPart(_ now: Date) -> String {
         let hour = Calendar.current.component(.hour, from: now)
@@ -256,7 +265,7 @@ struct TodayV3View: View {
     }
 }
 
-// MARK: - Section pills
+// MARK: - Sections
 
 enum TodaySection: Hashable {
     case now
@@ -265,97 +274,14 @@ enum TodaySection: Hashable {
     case done
 }
 
-/// A pill over Today: This moment, each Later group, Done today.
-struct TodayPill: Identifiable {
-    let section: TodaySection
-    let title: String
-    let symbol: String
-    let count: Int
-    var id: TodaySection { section }
-
-    @MainActor
-    fileprivate static func pills(for snap: TodaySnapshot) -> [TodayPill] {
-        var pills: [TodayPill] = []
-        if !snap.ranked.isEmpty {
-            pills.append(TodayPill(section: .now, title: "This moment", symbol: "sparkles", count: snap.ranked.count))
-        }
-        for group in snap.laterGroups {
-            pills.append(TodayPill(section: .later(group.id), title: group.title, symbol: group.symbol, count: group.ids.count))
-        }
-        if !snap.done.isEmpty {
-            pills.append(TodayPill(section: .done, title: "Done today", symbol: "checkmark.circle.fill", count: snap.done.count))
-        }
-        return pills
-    }
-}
-
-/// Records where a section starts and makes it a scroll target for its pill.
-private struct SectionAnchor: ViewModifier {
-    let section: TodaySection
-    @Binding var positions: [TodaySection: CGFloat]
-    /// Off where another view already anchors this section.
-    var enabled = true
-
-    func body(content: Content) -> some View {
-        if enabled {
-            content
-                .id(section)
-                .onGeometryChange(for: CGFloat.self) { $0.frame(in: .named("todayContent")).minY } action: {
-                    positions[section] = $0
-                }
-        } else {
-            content
-        }
-    }
-}
-
-private struct TodaySectionPills: View {
-    let pills: [TodayPill]
-    let active: TodaySection?
-    var onTap: (TodaySection) -> Void
-
-    var body: some View {
-        ScrollViewReader { proxy in
-        ScrollView(.horizontal) {
-            GlassEffectContainer(spacing: 6) {
-                HStack(spacing: 6) {
-                    ForEach(pills) { pill in
-                        let on = pill.section == active
-                        Button {
-                            onTap(pill.section)
-                        } label: {
-                            HStack(spacing: 5) {
-                                Image(systemName: pill.symbol).font(.system(size: 11, weight: .bold))
-                                Text(pill.title).font(Glow.body(13, weight: .bold)).lineLimit(1)
-                                Text("\(pill.count)").font(Glow.body(12, weight: .semibold))
-                                    .foregroundStyle(on ? Glow.onInk.opacity(0.7) : Glow.inkSoft)
-                            }
-                            .foregroundStyle(on ? Glow.onInk : Glow.ink)
-                            .padding(.horizontal, 12)
-                            .frame(minHeight: 34)
-                            .glassEffect(on ? .regular.tint(Glow.ink).interactive() : .regular.interactive(), in: Capsule())
-                        }
-                        .buttonStyle(.plain)
-                        .accessibilityAddTraits(on ? .isSelected : [])
-                        .id(pill.section)
-                    }
-                }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 6)
-            }
-        }
-        .scrollIndicators(.hidden)
-        .animation(.snappy, value: active)
-        // With a pill per Later group the row can outrun the screen: keep the lit one in view.
-        .onChange(of: active) { _, section in
-            guard let section else { return }
-            withAnimation(.snappy) { proxy.scrollTo(section, anchor: .center) }
-        }
-        } // ScrollViewReader
-    }
-}
-
 // MARK: - Done toast
+
+private struct PromiseWatch: Equatable {
+    var promise: FinishBy?
+    var now: Date
+    var openIDs: [UUID]
+    var running: UUID?
+}
 
 private struct DoneWatch: Equatable {
     var done: Set<UUID>
@@ -406,7 +332,8 @@ private struct TodaySnapshot {
     var skipped: [GoalSession] = []
 
     init(sessions: [GoalSession], now: Date, dayStrip: DayStripModel,
-         weatherCondition: WeatherCondition?, moments: [Moment], later: LaterStore, runningGoalID: UUID?) {
+         weatherCondition: WeatherCondition?, moments: [Moment], later: LaterStore, runningGoalID: UUID?,
+         promise: FinishBy? = nil) {
         var nextPrompt: [UUID: Date] = [:]
         var states: [UUID: GoalFocus] = [:]
         var open: [GoalSession] = []
@@ -441,8 +368,8 @@ private struct TodaySnapshot {
                                         sessions: sessions, runningGoalID: runningGoalID)
         // Ticking-over goals are offered when one of their moments fits (or they have none).
         var visible: [GoalSession] = []
-        for session in open where V2Ranking.isVisible(session, context: context) {
-            if states[session.id] == .tickingOver, let goal = session.goal {
+        for session in open where session.goal?.id == promise?.goalID || V2Ranking.isVisible(session, context: context) {
+            if session.goal?.id != promise?.goalID, states[session.id] == .tickingOver, let goal = session.goal {
                 let theme = goal.glowTheme.momentTheme
                 let mine = moments.filter { $0.isEnabled && $0.includes(goalID: goal.id, theme: theme) }
                 if !mine.isEmpty && !mine.contains(where: { $0.isActive(in: context) }) {
@@ -452,7 +379,9 @@ private struct TodaySnapshot {
             }
             visible.append(session)
         }
-        let ordered = V2Ranking.order(visible, context: context, statuses: status, states: states)
+        var ordered = V2Ranking.order(visible, context: context, statuses: status, states: states)
+        // The goal with a deadline leads until it's done.
+        if let i = ordered.firstIndex(where: { $0.goal?.id == promise?.goalID }) { ordered.insert(ordered.remove(at: i), at: 0) }
         openIDs = ordered.map(\.id)
 
         // Nudges stay quiet on days a goal isn't promoted (README §7).
@@ -473,7 +402,7 @@ private struct TodaySnapshot {
         var outlookCache: [UUID: MomentOutlook] = [:]
         var slots: [UUID: LaterSlot] = [:]
         for session in ordered {
-            guard let goal = session.goal else { slots[session.id] = .fits; continue }
+            guard let goal = session.goal, goal.id != promise?.goalID else { slots[session.id] = .fits; continue }
             if goal.id != runningGoalID, let until = later.date(for: goal.id, now: now) {
                 slots[session.id] = LaterSlot(date: until, lead: "Set aside until \(until.formatted(date: .omitted, time: .shortened))")
                 continue
@@ -523,7 +452,8 @@ private struct TodaySnapshot {
                 line: s?.today?.line ?? s?.short ?? session.v2LengthText ?? "",
                 fraction: s?.today?.fraction ?? s?.fraction ?? 0,
                 isTick: s?.isTick == true, isBehind: s?.isBehind == true,
-                fitsNow: top.contains(session.id))
+                fitsNow: top.contains(session.id),
+                finishBy: goal.id == promise?.goalID ? promise?.deadline : nil)
         }
         WidgetTodaySnapshot(dayID: now.yearMonthDayID(with: .current), items: widgetItems,
                             styles: styles, doneCount: done.count).publish()
@@ -633,6 +563,9 @@ private struct HeroCard: View {
     let session: GoalSession
     let status: GoalCardStatus?
     let isRunning: Bool
+    var promise: FinishBy?
+    /// nil while another goal has the deadline.
+    var onFinishBy: (() -> Void)?
     let onPlay: () -> Void
 
     var body: some View {
@@ -641,13 +574,13 @@ private struct HeroCard: View {
             HStack(spacing: 8) {
                 HStack(spacing: 7) {
                     GlisteningNumber(value: 1, ink: theme.ink)
-                    Text("BEST RIGHT NOW").font(Glow.label(10)).tracking(1.4)
+                    Text(promise == nil ? "BEST RIGHT NOW" : "YOUR DEADLINE").font(Glow.label(10)).tracking(1.4)
                 }
                 .accessibilityElement(children: .combine)
                 if status?.isBehind == true { CatchUpTag() }
                 if status?.isCritical == true { ImportantTag() }
                 Spacer()
-                if status?.isTick != true, let length = session.v2LengthText {
+                if status?.isTick != true, let length = (promise.map { $0.isTimed ? "\(Int($0.lead / 60))m" : nil } ?? session.v2LengthText) {
                     Text(length).font(Glow.body(13, weight: .heavy))
                 }
             }
@@ -659,10 +592,21 @@ private struct HeroCard: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.8)
 
-            if !session.v2ReasonChips.isEmpty {
-                HStack(spacing: 6) {
-                    ForEach(session.v2ReasonChips, id: \.self) {
-                        GlowChip(text: $0, foreground: theme.ink)
+            HStack(spacing: 6) {
+                if let promise {
+                    FinishByTag(promise: promise)
+                    if promise.bounty > 0 {
+                        GlowChip(text: "Earns \(promise.bounty) min", systemImage: "key.fill", foreground: theme.ink)
+                    }
+                } else {
+                    if let onFinishBy {
+                        Button(action: onFinishBy) {
+                            GlowChip(text: "Finish by…", systemImage: "flag.checkered", foreground: theme.ink)
+                        }
+                        .buttonStyle(.plain)
+                    }
+                    ForEach(session.v2ReasonChips.prefix(2), id: \.self) {
+                        GlowChip(text: $0, foreground: theme.ink, background: .white.opacity(0.35))
                     }
                 }
             }

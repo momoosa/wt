@@ -107,7 +107,7 @@ struct ContentView: View {
     @State var sessionActions = SessionActions()
 
     // v2 design (Momentum/V2) — Settings → Design
-    @AppStorage("useV2Design") var useV2Design = false
+    @AppStorage("useV2Design") var useV2Design = true
     @State var v2 = V2UIState()
     
     // Pending celebration data (held until NowPlayingView fullScreenCover dismisses)

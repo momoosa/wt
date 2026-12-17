@@ -177,6 +177,13 @@ public enum GlowTheme: String, CaseIterable, Identifiable, Sendable {
         LinearGradient(colors: stops, startPoint: .topLeading, endPoint: .bottomTrailing)
     }
 
+    /// The gradient as bold titles on paper or a clear background: deepened in light mode to
+    /// stay readable (3:1). Too light for small text.
+    public var textGradient: LinearGradient {
+        LinearGradient(colors: stops.map { Color.glow(light: $0.mix(with: ink, by: 0.45), dark: $0) },
+                       startPoint: .topLeading, endPoint: .bottomTrailing)
+    }
+
     /// Default glyph when a goal has no icon of its own.
     public var symbol: String {
         switch self {

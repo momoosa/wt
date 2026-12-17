@@ -121,7 +121,11 @@ struct PlanTabView: View {
     
     private var weatherWindowSection: some View {
         VStack(alignment: .leading, spacing: 12) {
-            sectionLabel("WEATHER WINDOW")
+            HStack {
+                sectionLabel("WEATHER WINDOW")
+                Spacer()
+                WeatherCredit()
+            }
             
             if !weatherManager.hourlyForecast.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {

@@ -23,6 +23,7 @@ enum V2Keys {
     static let silenced = "v2.silencedGoals"          // [goalID: Date]
     static let windDown = "v2.windDown"
     static let pairings = "v2.pairings"
+    static let unlockedTheme = "v2.unlockedTheme"
     static let lastLaunchSource = "v2.lastLaunchSource"
 }
 
@@ -354,7 +355,7 @@ enum V2Settings {
         set { UserDefaults.v2.set(newValue.rawValue, forKey: V2Keys.recapMode) }
     }
 
-    static var isEnabled: Bool { UserDefaults.standard.bool(forKey: V2Keys.useV2) }
+    static var isEnabled: Bool { UserDefaults.standard.object(forKey: V2Keys.useV2) as? Bool ?? true }
 
     static func silence(goalID: UUID, until: Date) {
         var map = (UserDefaults.v2.dictionary(forKey: V2Keys.silenced) as? [String: Date]) ?? [:]

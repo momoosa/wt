@@ -19,7 +19,7 @@ enum V2Notifications {
     private static var center: UNUserNotificationCenter { .current() }
 
     static func isOwn(_ identifier: String) -> Bool {
-        identifier == goalDoneID || identifier.hasPrefix(intervalPrefix) || identifier.hasPrefix(overviewPrefix)
+        identifier == goalDoneID || identifier == FinishByAlerts.overID || identifier.hasPrefix(intervalPrefix) || identifier.hasPrefix(overviewPrefix)
     }
 
     // MARK: Settings
@@ -62,6 +62,7 @@ enum V2Notifications {
 
     /// Replaces any earlier one: only one session runs at a time.
     static func scheduleGoalDone(goalID: UUID, title: String, target: TimeInterval, remaining: TimeInterval) {
+        FinishByStore.shared.timerChanged()
         guard V2Settings.isEnabled, goalDoneEnabled, target > 0, remaining > 1 else { return cancelGoalDone() }
         let content = UNMutableNotificationContent()
         content.title = "\(title) is done for today"
@@ -73,6 +74,7 @@ enum V2Notifications {
     }
 
     static func cancelGoalDone() {
+        FinishByStore.shared.timerChanged()
         center.removePendingNotificationRequests(withIdentifiers: [goalDoneID])
     }
 
@@ -110,7 +112,7 @@ enum V2Notifications {
                   let date = calendar.date(bySettingHour: overviewMinute / 60, minute: overviewMinute % 60, second: 0, of: day),
                   date > now else { continue }
             let weekday = calendar.component(.weekday, from: day)
-            let titles = overviewGoals(goals, weekday: weekday, isToday: offset == 0, now: now).map(\.title)
+            let titles = overviewGoals(goals, weekday: weekday, isToday: offset == 0, now: now).prefix(overviewLimit).map(\.title)
             guard let body = overviewBody(titles) else { continue }
             let content = UNMutableNotificationContent()
             content.title = "Your \(day.formatted(.dateTime.weekday(.wide)))"
@@ -122,7 +124,10 @@ enum V2Notifications {
         }
     }
 
-    /// Goals planned for that weekday: in focus or important, important ones first.
+    /// A short list to act on, not the whole day.
+    private static let overviewLimit = 3
+
+    /// Goals planned for that weekday: important ones first, then those that are behind.
     @MainActor
     static func overviewGoals(_ goals: [Goal], weekday: Int, isToday: Bool, now: Date = .now) -> [Goal] {
         let planned = goals.filter { goal in
@@ -133,16 +138,17 @@ enum V2Notifications {
             } else if goal.unifiedTarget(for: weekday) <= 0 { return false }
             return !(isToday && goal.rhythmEvaluation(now: now).doneToday == true)
         }
-        return planned.filter(\.isCritical) + planned.filter { !$0.isCritical }
+        let behind = Set(planned.filter { $0.cardStatus(now: now).isBehind }.map(\.id))
+        let important = planned.filter(\.isCritical), others = planned.filter { !$0.isCritical }
+        return important + others.filter { behind.contains($0.id) } + others.filter { !behind.contains($0.id) }
     }
 
-    /// "Guitar", "Guitar and Run", "4 goals: Guitar, Run, Read and 1 more".
+    /// "One goal today: Guitar.", "Your top 3: Guitar, Run, and Read."
     static func overviewBody(_ titles: [String]) -> String? {
         switch titles.count {
-        case 0: return nil
-        case 1: return "One goal today: \(titles[0])."
-        case 2, 3: return "\(titles.count) goals today: \(titles.formatted(.list(type: .and)))."
-        default: return "\(titles.count) goals today: \((titles.prefix(3) + ["\(titles.count - 3) more"]).formatted(.list(type: .and)))."
+        case 0: nil
+        case 1: "One goal today: \(titles[0])."
+        default: "Your top \(min(titles.count, overviewLimit)): \(titles.prefix(overviewLimit).formatted(.list(type: .and)))."
         }
     }
 }

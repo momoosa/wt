@@ -1034,6 +1034,7 @@ extension NowPlayingView {
                 Button {
                     withAnimation(.spring(response: 0.3, dampingFraction: 0.7)) {
                         item.isCompleted.toggle()
+                        RemindersSyncService.pushCompletionToReminders(item: item)
                     }
                     HapticFeedbackManager.trigger(.light)
                 } label: {

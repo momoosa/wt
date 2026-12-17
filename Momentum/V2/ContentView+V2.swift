@@ -28,6 +28,8 @@ final class V2UIState {
     var goalEditor: GoalEditorV2Request?
     /// Focus triage (README §18.3).
     var showTriage = false
+    /// Choosing a "Finish by" time.
+    var finishBySession: GoalSession?
 }
 
 extension ContentView {
@@ -38,6 +40,7 @@ extension ContentView {
         TodayV3View(
             sessions: cachedFilteredSessions,
             activeSessionID: timerManager?.activeSession?.id,
+            isPaused: timerManager?.activeSession?.isPaused ?? false,
             weatherText: weatherManager.currentWeather == nil ? nil : weatherManager.weatherDisplayString,
             weatherSymbol: weatherManager.currentWeather == nil ? nil : weatherManager.weatherIcon,
             placeText: nil,
@@ -49,6 +52,7 @@ extension ContentView {
             onNewGoal: { v2.goalEditor = GoalEditorV2Request(goal: nil) },
             onSkip: { session in withAnimation { skip(session: session) } },
             onUnskip: { session in withAnimation { viewModel.sessionViewModel.resumeSession(session) } },
+            onFinishBy: { session in v2.finishBySession = session },
             onOpenRecap: { v2.showRecap = true },
             onCloseRecap: { withAnimation { v2.bannerVisible = false } },
             zoomNamespace: animation
@@ -78,6 +82,7 @@ extension ContentView {
         }
         .onReceive(NotificationCenter.default.publisher(for: .momentumTargetReached)) { note in
             // Now playing has its own target moment; the island is for when it's closed.
+            if let id = note.object as? UUID { FinishByStore.shared.targetReached(sessionID: id) }
             guard !navigation.showNowPlaying, let id = note.object as? UUID,
                   let session = cachedFilteredSessions.first(where: { $0.id == id }) else { return }
             CompletionIsland.shared.targetReached(session)
@@ -128,6 +133,7 @@ extension ContentView {
                 isRunning: timerManager?.activeSession?.id == session.id,
                 onStart: { handleV2Play(session) },
                 onAddEntry: { navigation.sessionToLogManually = session },
+                onFinishBy: { v2.finishBySession = session },
                 onSkip: {
                     if session.status == .skipped {
                         viewModel.sessionViewModel.resumeSession(session)
@@ -321,6 +327,9 @@ extension ContentView {
     func v2BecameActive() {
         guard useV2Design else { return }
         v2ScheduleOverview()
+        FinishByStore.shared.sync(sessions: Array(sessions))
+        FinishByStore.shared.timerChanged()
+        BountyStore.shared.closeWhenOver()
         WindDownManager.shared.apply()
         PairedAppsManager.shared.sessionDidChange(
             theme: miniPlayerV2Session?.glowTheme,

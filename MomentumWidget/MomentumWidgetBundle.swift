@@ -14,5 +14,6 @@ struct MomentumWidgetBundle: WidgetBundle {
         MomentumWidget()
         MomentumWidgetControl()
         MomentumWidgetLiveActivity()
+        FinishByLiveActivity()
     }
 }

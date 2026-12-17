@@ -20,7 +20,7 @@ struct SettingsView: View {
     @AppStorage("showProgressTile") private var showProgressTile: Bool = true
     @AppStorage("showWeatherTile") private var showWeatherTile: Bool = true
     @AppStorage("showCalendarTile") private var showCalendarTile: Bool = true
-    @AppStorage("useV2Design") private var useV2Design: Bool = false
+    @AppStorage("useV2Design") private var useV2Design: Bool = true
     @State private var showingRemindersImport = false
     
     @State private var showingWeeklyRecap = false

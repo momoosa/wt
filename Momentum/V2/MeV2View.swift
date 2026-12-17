@@ -40,6 +40,7 @@ struct MeV2View: View {
                         VStack(alignment: .leading, spacing: 2) {
                             Text("Weather").font(Glow.body(14, weight: .bold))
                             Text("Uses your location").font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
+                            WeatherCredit()
                         }
                         Spacer()
                         Image(systemName: "checkmark").foregroundStyle(Glow.good)
@@ -169,7 +170,7 @@ struct NotificationSettingsV2View: View {
                 Toggle("Goal done", isOn: $goalDone)
                 Toggle("Interval alerts", isOn: $intervalAlerts)
             } footer: {
-                Text("The overview lists the day's goals each morning. Goal done tells you when a running session reaches today's amount, even with the phone locked. Interval alerts tell you when a step ends while you're outside the app. None of these count as nudges.")
+                Text("The overview names your top 3 goals each morning. Goal done tells you when a running session reaches today's amount, even with the phone locked. Interval alerts tell you when a step ends while you're outside the app. None of these count as nudges.")
             }
 
             Section {

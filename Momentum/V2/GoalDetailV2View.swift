@@ -19,6 +19,7 @@ struct GoalDetailV2View: View {
     let isRunning: Bool
     var onStart: () -> Void
     var onAddEntry: () -> Void
+    var onFinishBy: () -> Void
     var onSkip: () -> Void
     var onEdit: () -> Void
     var onAllDetails: () -> Void
@@ -37,12 +38,42 @@ struct GoalDetailV2View: View {
     private var status: GoalCardStatus { goal.cardStatus() }
     private var isSkipped: Bool { session.status == .skipped }
 
+    private enum DetailSection: Hashable { case overview, checklist, week, history, waitsFor, intervals }
+    /// Where each section starts, in content coordinates.
+    @State private var sectionY: [DetailSection: CGFloat] = [:]
+
+    private var pills: [SectionPill<DetailSection>] {
+        let items = goal.checklistItems?.count ?? 0
+        var pills: [SectionPill<DetailSection>] = [
+            SectionPill(id: .overview, title: "Overview", symbol: "target"),
+            SectionPill(id: .checklist, title: "Checklist", symbol: "checklist", count: items > 0 ? items : nil),
+            SectionPill(id: .week, title: "This week", symbol: "chart.bar.fill"),
+            SectionPill(id: .history, title: "History", symbol: "clock.arrow.circlepath"),
+            SectionPill(id: .waitsFor, title: "Waits for", symbol: "sparkles"),
+        ]
+        if let routine {
+            pills.append(SectionPill(id: .intervals, title: "Intervals", symbol: "timer", count: routine.steps.count))
+        }
+        return pills
+    }
+
+    private var routine: (name: String, steps: [Interval])? {
+        guard let list = goal.intervalLists?.sorted(by: { $0.orderIndex < $1.orderIndex }).first,
+              let steps = list.intervals, !steps.isEmpty else { return nil }
+        return (list.name, steps)
+    }
+
     var body: some View {
+        ScrollViewReader { proxy in
         ScrollView {
             VStack(spacing: 14) {
                 card
+                    .sectionAnchor(DetailSection.overview, in: $sectionY)
                 startButton
                 actionTiles
+                if !isSkipped, !session.v2IsDone {
+                    FinishByRow(session: session, onPick: onFinishBy)
+                }
                 Text(remainingLine)
                     .font(Glow.body(13))
                     .foregroundStyle(Glow.inkSoft)
@@ -54,12 +85,16 @@ struct GoalDetailV2View: View {
                 }
 
                 ChecklistCardV2(goal: goal, session: session)
+                    .sectionAnchor(DetailSection.checklist, in: $sectionY)
                 weekBars
+                    .sectionAnchor(DetailSection.week, in: $sectionY)
                 GoalHistoryCardV2(goal: goal)
+                    .sectionAnchor(DetailSection.history, in: $sectionY)
                 waitsFor
-                if let list = goal.intervalLists?.sorted(by: { $0.orderIndex < $1.orderIndex }).first,
-                   let intervals = list.intervals, !intervals.isEmpty {
-                    intervalsSummary(list.name, intervals)
+                    .sectionAnchor(DetailSection.waitsFor, in: $sectionY)
+                if let routine {
+                    intervalsSummary(routine.name, routine.steps)
+                        .sectionAnchor(DetailSection.intervals, in: $sectionY)
                 }
                 if goal.screenTimeBlockingEnabled || PairedAppsManager.shared.hasPairing(for: theme) {
                     unlocksRow
@@ -70,9 +105,12 @@ struct GoalDetailV2View: View {
                     .foregroundStyle(Glow.inkSoft)
                     .padding(.top, 4)
             }
+            .sectionContent()
             .padding(.horizontal, 18)
             .padding(.bottom, 30)
         }
+        .sectionPills(pills, positions: sectionY, proxy: proxy)
+        } // ScrollViewReader
         .background(Glow.paper.ignoresSafeArea())
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {

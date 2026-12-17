@@ -276,7 +276,12 @@ public class SmartNotificationScheduler: ObservableObject {
             options: []
         )
         
-        notificationCenter.setNotificationCategories([sessionCategory, reminderCategory])
+        // Adds to the app's other categories ("Finish by"); setting them replaces the whole list.
+        let own: Set<UNNotificationCategory> = [sessionCategory, reminderCategory]
+        let ids = Set(own.map(\.identifier))
+        notificationCenter.getNotificationCategories { [notificationCenter] current in
+            notificationCenter.setNotificationCategories(own.union(current.filter { !ids.contains($0.identifier) }))
+        }
     }
     
     // MARK: - Management

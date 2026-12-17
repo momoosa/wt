@@ -16,59 +16,29 @@ struct RemindersSyncService {
     
     private static let remindersManager = RemindersManager()
     
+    /// Repeating items unticked here today, so a sync doesn't tick them again.
+    private static var untickedRepeating: Set<String> = []
+    
+    static func list(for goal: Goal) -> EKCalendar? {
+        goal.linkedRemindersListID.flatMap { remindersManager.calendar(for: $0) }
+    }
+    
     // MARK: - Link / Unlink
     
-    /// Link a Reminders list to a goal, replacing its checklist items with the list's reminders.
+    /// Link a Reminders list to a goal. Replaces items from an earlier list; keeps the goal's own.
     static func linkList(
         calendarID: String,
         to goal: Goal,
         session: GoalSession?,
         context: ModelContext
     ) async throws {
-        // Fetch incomplete reminders from the list
-        let reminders = try await remindersManager.fetchReminders(in: calendarID)
-        
-        // Remove existing checklist items that were linked (keep manually-created ones)
-        if let existing = goal.checklistItems {
-            for item in existing where item.remindersIdentifier != nil {
-                // Delete associated sessions first
-                if let sessions = item.sessions {
-                    for s in sessions { context.delete(s) }
-                }
-                context.delete(item)
-            }
+        _ = try await remindersManager.requestAccess()
+        let reminders = try await remindersManager.fetchReminders(in: calendarID, includeCompleted: true)
+        for item in goal.checklistItems ?? [] where item.remindersIdentifier != nil {
+            remove(item, from: goal, session: session, context: context)
         }
-        
-        // Create ChecklistItems from reminders
-        var newItems: [ChecklistItem] = []
-        for reminder in reminders {
-            let item = ChecklistItem(title: reminder.title ?? "Untitled")
-            item.remindersIdentifier = reminder.calendarItemIdentifier
-            item.notes = reminder.notes
-            item.goal = goal
-            context.insert(item)
-            newItems.append(item)
-        }
-        
-        // Keep any manually-created items (no remindersIdentifier)
-        let manualItems = (goal.checklistItems ?? []).filter { $0.remindersIdentifier == nil }
-        goal.checklistItems = manualItems + newItems
-        
-        // Update link metadata
         goal.linkedRemindersListID = calendarID
-        goal.linkedRemindersLastSynced = Date()
-        
-        // Create ChecklistItemSessions for the current session
-        if let session {
-            for item in newItems {
-                let itemSession = ChecklistItemSession(checklistItem: item, session: session)
-                context.insert(itemSession)
-                if session.checklist == nil { session.checklist = [] }
-                session.checklist?.append(itemSession)
-            }
-        }
-        
-        context.safeSave()
+        apply(reminders, to: goal, session: session, context: context)
     }
     
     /// Unlink a Reminders list from a goal. Keeps existing checklist items as standalone.
@@ -88,8 +58,8 @@ struct RemindersSyncService {
     
     // MARK: - Two-Way Sync
     
-    /// Sync a linked goal's checklist with its Reminders list.
-    /// Pulls new/changed reminders and pushes completion status.
+    /// Brings a linked goal's checklist in line with its Reminders list. Changes made here are
+    /// sent to Reminders as they happen, so Reminders has the latest by the time this runs.
     static func syncIfLinked(
         goal: Goal,
         session: GoalSession?,
@@ -104,112 +74,130 @@ struct RemindersSyncService {
         guard remindersManager.isAuthorized else { return }
         
         do {
-            // Fetch all reminders (completed + incomplete) from the linked list
-            let reminders = try await remindersManager.fetchReminders(
-                in: calendarID,
-                includeCompleted: true
-            )
-            
-            let existingItems = goal.checklistItems ?? []
-            let remindersByID = Dictionary(
-                reminders.map { ($0.calendarItemIdentifier, $0) },
-                uniquingKeysWith: { first, _ in first }
-            )
-            let existingByReminderID = Dictionary(
-                existingItems.compactMap { item -> (String, ChecklistItem)? in
-                    guard let rid = item.remindersIdentifier else { return nil }
-                    return (rid, item)
-                },
-                uniquingKeysWith: { first, _ in first }
-            )
-            
-            // 1. Add new reminders that don't exist as checklist items
-            for reminder in reminders {
-                let rid = reminder.calendarItemIdentifier
-                if existingByReminderID[rid] == nil {
-                    let item = ChecklistItem(title: reminder.title ?? "Untitled")
-                    item.remindersIdentifier = rid
-                    item.notes = reminder.notes
-                    item.goal = goal
-                    context.insert(item)
-                    if goal.checklistItems == nil { goal.checklistItems = [] }
-                    goal.checklistItems?.append(item)
-                    
-                    // Create session entry for today
-                    if let session {
-                        let itemSession = ChecklistItemSession(
-                            checklistItem: item,
-                            isCompleted: reminder.isCompleted,
-                            session: session
-                        )
-                        context.insert(itemSession)
-                        if session.checklist == nil { session.checklist = [] }
-                        session.checklist?.append(itemSession)
-                    }
-                }
-            }
-            
-            // 2. Update existing items and remove deleted ones
-            for item in existingItems {
-                guard let rid = item.remindersIdentifier else { continue }
-                
-                if let reminder = remindersByID[rid] {
-                    // Update title if changed
-                    let newTitle = reminder.title ?? "Untitled"
-                    if item.title != newTitle {
-                        item.title = newTitle
-                    }
-                    if let notes = reminder.notes, item.notes != notes {
-                        item.notes = notes
-                    }
-                } else {
-                    // Reminder was deleted in Reminders — remove checklist item
-                    if let sessions = item.sessions {
-                        for s in sessions { context.delete(s) }
-                    }
-                    goal.checklistItems?.removeAll { $0.id == item.id }
-                    context.delete(item)
-                }
-            }
-            
-            // 3. Sync completion status for today's session
-            if let session, let checklist = session.checklist {
-                for itemSession in checklist {
-                    guard let rid = itemSession.checklistItem?.remindersIdentifier,
-                          let reminder = remindersByID[rid] else { continue }
-                    
-                    if reminder.isCompleted && !itemSession.isCompleted {
-                        // Completed in Reminders → mark completed in app
-                        itemSession.isCompleted = true
-                    } else if itemSession.isCompleted && !reminder.isCompleted {
-                        // Completed in app → mark completed in Reminders
-                        reminder.isCompleted = true
-                        try? remindersManager.saveReminder(reminder)
-                    }
-                }
-            }
-            
-            goal.linkedRemindersLastSynced = Date()
-            context.safeSave()
-            
+            let reminders = try await remindersManager.fetchReminders(in: calendarID, includeCompleted: true)
+            // Unlinked or switched while loading.
+            guard goal.linkedRemindersListID == calendarID else { return }
+            apply(reminders, to: goal, session: session, context: context)
         } catch {
             AppLogger.app.error("Reminders sync failed: \(error.localizedDescription)")
         }
     }
     
-    // MARK: - Single Item Sync
+    /// Open reminders become items, and ones completed today stay ticked until tomorrow.
+    static func apply(
+        _ reminders: [EKReminder],
+        to goal: Goal,
+        session: GoalSession?,
+        context: ModelContext,
+        now: Date = .now,
+        calendar: Calendar = .current
+    ) {
+        let byID = Dictionary(reminders.map { ($0.calendarItemIdentifier, $0) }, uniquingKeysWith: { a, _ in a })
+        func doneToday(_ reminder: EKReminder) -> Bool {
+            reminder.isCompleted && reminder.completionDate.map { calendar.isDate($0, inSameDayAs: now) } == true
+        }
+        
+        // Gone from the list, or completed on an earlier day.
+        for item in goal.checklistItems ?? [] {
+            guard let id = item.remindersIdentifier else { continue }
+            if let reminder = byID[id], !reminder.isCompleted || doneToday(reminder) {
+                let title = reminder.title ?? "Untitled"
+                if item.title != title { item.title = title }
+                if item.notes != reminder.notes { item.notes = reminder.notes }
+            } else {
+                remove(item, from: goal, session: session, context: context)
+            }
+        }
+        
+        let known = Set((goal.checklistItems ?? []).compactMap(\.remindersIdentifier))
+        for reminder in reminders where !reminder.isCompleted && !known.contains(reminder.calendarItemIdentifier) {
+            let item = ChecklistItem(title: reminder.title ?? "Untitled", notes: reminder.notes, goal: goal)
+            item.remindersIdentifier = reminder.calendarItemIdentifier
+            context.insert(item)
+            if goal.checklistItems?.contains(where: { $0.id == item.id }) != true {
+                goal.checklistItems = (goal.checklistItems ?? []) + [item]
+            }
+        }
+        
+        if let session {
+            ChecklistV2.sync(session, context: context)
+            // Completing a repeating reminder leaves a finished copy and moves the original to
+            // its next date, so the original never reads as completed.
+            let finishedToday = Set(reminders.filter(doneToday).compactMap(\.title))
+            for tick in session.checklist ?? [] {
+                guard let id = tick.checklistItem?.remindersIdentifier, let reminder = byID[id] else { continue }
+                if reminder.hasRecurrenceRules {
+                    if finishedToday.contains(reminder.title ?? ""), !untickedRepeating.contains(tick.id), !tick.isCompleted {
+                        tick.isCompleted = true
+                    }
+                } else if tick.isCompleted != reminder.isCompleted {
+                    tick.isCompleted = reminder.isCompleted
+                }
+            }
+        }
+        
+        goal.linkedRemindersLastSynced = now
+        context.safeSave()
+    }
+    
+    /// Takes an item off the goal. Earlier days keep their record of it.
+    private static func remove(_ item: ChecklistItem, from goal: Goal, session: GoalSession?, context: ModelContext) {
+        if let session, let ticks = session.checklist {
+            for tick in ticks where tick.checklistItem?.id == item.id { context.delete(tick) }
+            session.checklist = ticks.filter { $0.checklistItem?.id != item.id }
+        }
+        goal.checklistItems?.removeAll { $0.id == item.id }
+        if (item.sessions ?? []).contains(where: { $0.session?.id != session?.id }) {
+            item.goal = nil
+            item.remindersIdentifier = nil
+        } else {
+            context.delete(item)
+        }
+    }
+    
+    // MARK: - Changes made here
     
     /// Push a single checklist item's completion status to Reminders.
     static func pushCompletionToReminders(item: ChecklistItemSession) {
-        guard let rid = item.checklistItem?.remindersIdentifier,
-              remindersManager.isAuthorized else { return }
-        
-        // Look up the reminder by identifier
-        guard let reminder = remindersManager.fetchReminderByIdentifier(rid) else { return }
-        
-        if reminder.isCompleted != item.isCompleted {
-            reminder.isCompleted = item.isCompleted
-            try? remindersManager.saveReminder(reminder)
+        guard let reminder = reminder(for: item.checklistItem) else { return }
+        if reminder.hasRecurrenceRules {
+            if item.isCompleted { untickedRepeating.remove(item.id) } else { untickedRepeating.insert(item.id) }
+        }
+        guard reminder.isCompleted != item.isCompleted else { return }
+        reminder.isCompleted = item.isCompleted
+        save(reminder)
+    }
+    
+    /// Adds an item typed here to the goal's linked list.
+    static func pushNew(_ item: ChecklistItem, goal: Goal) {
+        guard let list = list(for: goal) else { return }
+        let reminder = remindersManager.newReminder(title: item.title, in: list)
+        if save(reminder) { item.remindersIdentifier = reminder.calendarItemIdentifier }
+    }
+    
+    static func pushTitle(_ item: ChecklistItem) {
+        guard let reminder = reminder(for: item) else { return }
+        reminder.title = item.title
+        save(reminder)
+    }
+    
+    static func deleteReminder(for item: ChecklistItem) {
+        guard let reminder = reminder(for: item) else { return }
+        do { try remindersManager.deleteReminder(reminder) } catch {
+            AppLogger.app.error("Couldn't delete reminder: \(error.localizedDescription)")
+        }
+    }
+    
+    private static func reminder(for item: ChecklistItem?) -> EKReminder? {
+        guard let id = item?.remindersIdentifier, remindersManager.isAuthorized else { return nil }
+        return remindersManager.fetchReminderByIdentifier(id)
+    }
+    
+    @discardableResult
+    private static func save(_ reminder: EKReminder) -> Bool {
+        do { try remindersManager.saveReminder(reminder); return true } catch {
+            AppLogger.app.error("Couldn't save reminder: \(error.localizedDescription)")
+            return false
         }
     }
 }

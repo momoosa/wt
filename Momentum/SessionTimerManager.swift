@@ -793,8 +793,11 @@ public final class SessionTimerManager {
         
         // Mark all checklist items as complete
         if let checklist = session.checklist {
-            for item in checklist {
+            for item in checklist where !item.isCompleted {
                 item.isCompleted = true
+                #if os(iOS)
+                RemindersSyncService.pushCompletionToReminders(item: item)
+                #endif
             }
         }
         
@@ -918,7 +921,8 @@ public final class SessionTimerManager {
             isActive: !session.isPaused,
             currentIntervalName: currentIntervalName,
             step: steps?.current,
-            nextStep: steps?.next
+            nextStep: steps?.next,
+            finishBy: FinishByStore.shared.current.flatMap { $0.sessionID == session.id ? $0.deadline : nil }
         )
         guard state != lastActivityState else { return }
         lastActivityState = state

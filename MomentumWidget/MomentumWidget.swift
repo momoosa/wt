@@ -75,6 +75,10 @@ struct Provider: AppIntentTimelineProvider {
                 dates.append(boundary)
             }
         }
+        // A deadline changes colour for its last half hour, and goes once it's over.
+        if let deadline = WidgetTodaySnapshot.load()?.items.lazy.compactMap(\.finishBy).first {
+            dates += [deadline.addingTimeInterval(-FinishBy.urgentWindow), deadline].filter { $0 > now && $0 < startOfTomorrow }
+        }
         dates.append(startOfTomorrow.addingTimeInterval(30))
         dates.append(morning)
         dates = Array(Set(dates)).sorted()
@@ -181,9 +185,18 @@ struct Provider: AppIntentTimelineProvider {
                 guard let goal = goalsByID[item.goalID] else { return nil }
                 let session = sessionByGoal[goal.id]
                 if session?.status == .skipped { return nil }
-                return makeItem(goal: goal, session: session, dayID: dayID, timer: timer,
-                                theme: GlowTheme(rawValue: item.theme) ?? .side, symbol: item.symbol,
-                                line: item.line, fraction: item.fraction, isTick: item.isTick, isBehind: item.isBehind)
+                var made = makeItem(goal: goal, session: session, dayID: dayID, timer: timer,
+                                    theme: GlowTheme(rawValue: item.theme) ?? .side, symbol: item.symbol,
+                                    line: item.line, fraction: item.fraction, isTick: item.isTick, isBehind: item.isBehind)
+                if let deadline = item.finishBy, deadline > date, !made.isTimerActive {
+                    made.finishBy = deadline
+                    made.isUrgent = FinishBy.isUrgent(deadline, at: date)
+                    made.isBehind = false
+                    // Starting through the app stops the "last safe start" alert.
+                    made.opensApp = true
+                    made.startURL = URL(string: "momentum://start/\(item.goalID)")
+                }
+                return made
             }
         }
 
@@ -266,11 +279,15 @@ struct WidgetItem: Identifiable {
     let line: String
     let fraction: Double
     let isTick: Bool
-    let isBehind: Bool
+    var isBehind: Bool
     let isTimerActive: Bool
     let timerStartDate: Date?
     let elapsedTime: TimeInterval
-    let opensApp: Bool
+    var opensApp: Bool
+    /// The user's deadline, while it's still ahead.
+    var finishBy: Date?
+    var isUrgent = false
+    var startURL: URL?
 
     var url: URL { URL(string: "momentum://goal/\(id.uuidString)")! }
 }
@@ -302,7 +319,10 @@ struct MomentumWidgetEntryView: View {
             default: SmallWidgetView(entry: entry)
             }
         }
-        .containerBackground(for: .widget) { WidgetSky(date: entry.date) }
+        .containerBackground(for: .widget) {
+            // Small is just coloured text; the bigger sizes keep the sky and gradient cards.
+            if widgetFamily == .systemSmall { Color.clear } else { WidgetSky(date: entry.date) }
+        }
     }
 }
 
@@ -324,6 +344,7 @@ struct WidgetSky: View {
 /// The solid (hero) or gradient (row) play button, with the progress ring on rows.
 struct WidgetPlayButton: View {
     enum Style { case solid, gradient }
+    @Environment(\.widgetRenderingMode) private var renderingMode
     let item: WidgetItem
     var style: Style = .solid
     var size: CGFloat = 36
@@ -338,7 +359,8 @@ struct WidgetPlayButton: View {
             case .solid:
                 Circle().fill(item.theme.ink)
             case .gradient:
-                Circle().fill(item.theme.gradient).padding(size * 0.06)
+                // Clear and tinted Home Screens keep only opacity: a solid disc would hide the glyph.
+                Circle().fill(item.theme.gradient).opacity(renderingMode == .fullColor ? 1 : 0.2).padding(size * 0.06)
                 if item.fraction > 0 {
                     let inset = 2 + size * 0.1
                     Circle().stroke(item.theme.ink.opacity(0.14), lineWidth: 2.5).padding(inset)
@@ -358,7 +380,7 @@ struct WidgetPlayButton: View {
 
     var body: some View {
         if item.opensApp {
-            Link(destination: item.url) { face }
+            Link(destination: item.startURL ?? item.url) { face }
         } else {
             Button(intent: ToggleTimerIntent(sessionID: item.id.uuidString, dayID: item.dayID)) { face }
                 .buttonStyle(.plain)
@@ -372,11 +394,23 @@ struct WidgetLine: View {
     var font: Font = Glow.body(11.5, weight: .heavy)
     /// "12 of 20 min" where space is tight.
     var dropToday = false
+    /// Red that reads on what's behind it: the gradients stay light in dark mode.
+    var onGradient = false
+
+    private var urgent: AnyShapeStyle { AnyShapeStyle(onGradient ? Color(glowHex: 0xB02A1E) : Glow.bad) }
 
     var body: some View {
         if item.isTimerActive, let start = item.timerStartDate {
             Text(timerInterval: start.addingTimeInterval(-item.elapsedTime)...Date.distantFuture, countsDown: false)
                 .font(font).monospacedDigit()
+        } else if let deadline = item.finishBy {
+            HStack(spacing: 3) {
+                Image(systemName: "flag.checkered").imageScale(.small)
+                Text("\(deadline, format: .dateTime.hour().minute()) · ")
+                    + Text(timerInterval: Date.now...max(deadline, .now), countsDown: true)
+            }
+                .font(font).monospacedDigit().lineLimit(1)
+                .foregroundStyle(item.isUrgent ? urgent : AnyShapeStyle(.foreground))
         } else {
             let line = dropToday && item.line.hasSuffix(" today") ? String(item.line.dropLast(6)) : item.line
             Text(line).font(font).lineLimit(1)
@@ -420,7 +454,7 @@ struct WidgetHero: View {
                 .minimumScaleFactor(0.8)
             Spacer(minLength: 0)
             HStack(alignment: .bottom, spacing: 6) {
-                WidgetLine(item: item, font: Glow.body(11.5, weight: .heavy))
+                WidgetLine(item: item, font: Glow.body(11.5, weight: .heavy), onGradient: true)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
                 WidgetPlayButton(item: item, style: .solid, size: playSize)
@@ -431,10 +465,11 @@ struct WidgetHero: View {
 }
 
 /// A "Later" row: glyph tile, title, line, gradient play button with ring.
-/// Compact (medium widget) drops the tile so the title has room for two lines.
+/// Compact (medium widget) drops the tile to leave room for the title.
 struct WidgetRow: View {
     let item: WidgetItem
     var compact = false
+    var titleLines = 1
     var outer: Set<WidgetCorner> = []
 
     var body: some View {
@@ -450,7 +485,7 @@ struct WidgetRow: View {
                 Text(item.title)
                     .font(Glow.heading(compact ? 12.5 : 14))
                     .foregroundStyle(Glow.ink)
-                    .lineLimit(compact ? 2 : 1)
+                    .lineLimit(titleLines)
                     .minimumScaleFactor(0.85)
                 HStack(spacing: 5) {
                     WidgetLine(item: item, font: Glow.body(compact ? 10.5 : 11.5, weight: .bold), dropToday: compact)
@@ -460,11 +495,11 @@ struct WidgetRow: View {
                 }
             }
             Spacer(minLength: 2)
-            WidgetPlayButton(item: item, style: .gradient, size: compact ? 30 : 34)
+            WidgetPlayButton(item: item, style: .gradient, size: compact ? (titleLines > 1 ? 30 : 28) : 34)
         }
         .padding(.leading, compact ? 11 : 11)
         .padding(.trailing, compact ? 8 : 11)
-        .padding(.vertical, compact ? 7 : 8)
+        .padding(.vertical, compact ? (titleLines > 1 ? 7 : 3) : 8)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .modifier(WidgetCard(fill: Glow.card, radius: 14, outer: outer))
     }
@@ -494,30 +529,28 @@ struct WidgetAllDone: View {
 
 // MARK: Small — the top three
 
-/// One of Today's top three, as a slim gradient card.
+/// One of Today's top three, its title in the theme gradient.
 struct WidgetPill: View {
     let item: WidgetItem
-    var outer: Set<WidgetCorner> = []
 
     var body: some View {
         HStack(spacing: 6) {
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.title)
                     .font(Glow.heading(12))
+                    .foregroundStyle(item.theme.textGradient)
                     .lineLimit(1)
                     .minimumScaleFactor(0.85)
                 WidgetLine(item: item, font: Glow.body(9.5, weight: .bold), dropToday: true)
-                    .opacity(0.75)
+                    .foregroundStyle(Glow.inkSoft)
                     .minimumScaleFactor(0.85)
             }
             Spacer(minLength: 2)
-            WidgetPlayButton(item: item, style: .solid, size: 26)
+            WidgetPlayButton(item: item, style: .gradient, size: 28)
         }
-        .foregroundStyle(item.theme.ink)
         .padding(.leading, 10)
         .padding(.trailing, 6)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .modifier(WidgetCard(fill: item.theme.gradient, radius: 12, outer: outer))
     }
 }
 
@@ -531,9 +564,9 @@ struct SmallWidgetView: View {
                 WidgetAllDone(doneCount: entry.doneCount)
             } else {
                 VStack(spacing: 5) {
-                    ForEach(Array(top.enumerated()), id: \.element.id) { index, item in
+                    ForEach(top) { item in
                         Link(destination: item.url) {
-                            WidgetPill(item: item, outer: .ends(index, of: top.count))
+                            WidgetPill(item: item)
                         }
                     }
                     // Keep pills the same height when fewer than three are left.
@@ -545,13 +578,14 @@ struct SmallWidgetView: View {
     }
 }
 
-// MARK: Medium — the top three: hero + two rows
+// MARK: Medium — the top four: hero + three rows
 
 struct MediumWidgetView: View {
     let entry: Provider.Entry
 
     var body: some View {
         let items = entry.recommendations
+        let rows = Array(items.dropFirst().prefix(3))
         Group {
             if let first = items.first {
                 HStack(spacing: 8) {
@@ -562,13 +596,14 @@ struct MediumWidgetView: View {
                             .modifier(WidgetCard(fill: first.theme.gradient, radius: 16, outer: items.count > 1 ? .leading : .all))
                     }
                     if items.count > 1 {
-                        VStack(spacing: 6) {
-                            ForEach(Array(items.dropFirst().prefix(2).enumerated()), id: \.element.id) { index, item in
+                        VStack(spacing: rows.count > 2 ? 5 : 6) {
+                            ForEach(Array(rows.enumerated()), id: \.element.id) { index, item in
                                 Link(destination: item.url) {
-                                    WidgetRow(item: item, compact: true, outer: index == 0 ? [.topTrailing] : [.bottomTrailing])
+                                    WidgetRow(item: item, compact: true, titleLines: rows.count > 2 ? 1 : 2,
+                                              outer: Set.ends(index, of: max(rows.count, 2)).intersection([.topTrailing, .bottomTrailing]))
                                 }
                             }
-                            if items.count == 2 { Spacer(minLength: 0).frame(maxHeight: .infinity) }
+                            if rows.count == 1 { Spacer(minLength: 0).frame(maxHeight: .infinity) }
                         }
                         .frame(maxWidth: .infinity)
                     }
@@ -604,7 +639,7 @@ struct WidgetMiniCard: View {
                 .minimumScaleFactor(0.85)
             Spacer(minLength: 0)
             HStack(alignment: .bottom, spacing: 4) {
-                WidgetLine(item: item, font: Glow.body(10.5, weight: .heavy), dropToday: true)
+                WidgetLine(item: item, font: Glow.body(10.5, weight: .heavy), dropToday: true, onGradient: true)
                     .minimumScaleFactor(0.85)
                 Spacer(minLength: 0)
                 WidgetPlayButton(item: item, style: .solid, size: 30)
@@ -746,36 +781,35 @@ extension Set where Element == WidgetCorner {
     static let bottom: Self = [.bottomLeading, .bottomTrailing]
     static let leading: Self = [.topLeading, .bottomLeading]
     static let all: Self = [.topLeading, .topTrailing, .bottomLeading, .bottomTrailing]
+}
 
-    /// Top corners for the first card in a stack, bottom corners for the last.
-    static func ends(_ index: Int, of count: Int) -> Self {
-        var corners: Self = []
-        if index == 0 { corners.formUnion(Self.top) }
-        if index == count - 1 { corners.formUnion(Self.bottom) }
+private extension Set where Element == WidgetCorner {
+    /// The widget corners a row touches in a full-width column of `count` rows.
+    static func ends(_ index: Int, of count: Int) -> Set<WidgetCorner> {
+        var corners: Set<WidgetCorner> = []
+        if index == 0 { corners.formUnion([.topLeading, .topTrailing]) }
+        if index == count - 1 { corners.formUnion([.bottomLeading, .bottomTrailing]) }
         return corners
     }
 }
 
-/// A card whose `outer` corners have the widget's own corner radius; the rest keep `radius`.
+/// A card whose `outer` corners run parallel to the widget's: iOS works out the radius from
+/// the widget's own and the gap between them. The rest keep `radius`.
 struct WidgetCard<Fill: ShapeStyle>: ViewModifier {
     let fill: Fill
     let radius: CGFloat
     let outer: Set<WidgetCorner>
-    /// The Home Screen's own widget radius, measured on iPhone: WidgetKit reports 0
-    /// for `containerCornerInsets`, and concentric shapes only give a smaller one.
-    private var widgetRadius: CGFloat { 28.5 }
 
     func body(content: Content) -> some View {
-        content.background(fill, in: UnevenRoundedRectangle(
-            topLeadingRadius: value(.topLeading),
-            bottomLeadingRadius: value(.bottomLeading),
-            bottomTrailingRadius: value(.bottomTrailing),
-            topTrailingRadius: value(.topTrailing),
-            style: .continuous
+        content.background(fill, in: ConcentricRectangle(
+            topLeadingCorner: style(.topLeading),
+            topTrailingCorner: style(.topTrailing),
+            bottomLeadingCorner: style(.bottomLeading),
+            bottomTrailingCorner: style(.bottomTrailing)
         ))
     }
 
-    private func value(_ corner: WidgetCorner) -> CGFloat {
-        outer.contains(corner) ? max(widgetRadius, radius) : radius
+    private func style(_ corner: WidgetCorner) -> Edge.Corner.Style {
+        outer.contains(corner) ? .concentric(minimum: .fixed(radius)) : .fixed(radius)
     }
 }

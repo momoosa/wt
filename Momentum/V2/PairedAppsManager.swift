@@ -8,8 +8,8 @@
 //  theme so pairings never fight each other or the existing goal blocking.
 //
 //  Note: shields applied here persist while the app is closed (ManagedSettings
-//  is system state). Re-locking after a pause while the app is suspended needs
-//  the DeviceActivity monitor extension — see MomentumDeviceActivityMonitor/.
+//  is system state). Minutes earned with a bounty are locked again by the Device
+//  Activity extension (MomentumDeviceActivityMonitor/); a pause isn't yet.
 //
 
 import SwiftUI
@@ -66,6 +66,7 @@ final class PairedAppsManager {
         relockTask?.cancel()
 
         guard let theme, hasPairing(for: theme) else {
+            if BountyStore.shared.isOpen() { return setUnlocked(nil) }
             let wasUnlocked = unlockedTheme
             lockAll()
             if let wasUnlocked {
@@ -74,13 +75,16 @@ final class PairedAppsManager {
             return
         }
 
+        // Earned minutes keep everything open until they run out.
+        guard !BountyStore.shared.isOpen() else { return setUnlocked(isPaused ? nil : theme) }
+
         if isPaused {
             let grace = pauseGraceSeconds
             relockTask = Task { [weak self] in
                 try? await Task.sleep(for: .seconds(grace))
                 guard !Task.isCancelled else { return }
                 self?.lock(theme)
-                self?.unlockedTheme = nil
+                self?.setUnlocked(nil)
             }
         } else {
             unlock(theme)
@@ -88,8 +92,19 @@ final class PairedAppsManager {
         for other in pairedThemes where other != theme { lock(other) }
     }
 
+    /// Opens every pairing, for minutes earned with a bounty.
+    func openAll() {
+        for theme in pairedThemes { store(theme).clearAllSettings() }
+    }
+
+    /// Back to normal after earned minutes: all locked, except for a session under way.
+    func relock() {
+        guard ScreenTimeManager.shared.isAuthorized else { return }
+        for theme in pairedThemes where theme != unlockedTheme { lock(theme) }
+    }
+
     func lockAll() {
-        unlockedTheme = nil
+        setUnlocked(nil)
         for theme in pairedThemes { lock(theme) }
     }
 
@@ -99,7 +114,14 @@ final class PairedAppsManager {
         ManagedSettingsStore(named: ManagedSettingsStore.Name(rawValue: "momentum.paired.\(theme.rawValue)"))
     }
 
+    /// Stored too, so the extension doesn't lock the apps of a session under way.
+    private func setUnlocked(_ theme: GlowTheme?) {
+        unlockedTheme = theme
+        UserDefaults.v2.set(theme?.rawValue, forKey: V2Keys.unlockedTheme)
+    }
+
     private func lock(_ theme: GlowTheme) {
+        guard !BountyStore.shared.isOpen() else { return }
         let s = selection(for: theme)
         let st = store(theme)
         st.shield.applications = s.applicationTokens.isEmpty ? nil : s.applicationTokens
@@ -109,7 +131,7 @@ final class PairedAppsManager {
 
     private func unlock(_ theme: GlowTheme) {
         store(theme).clearAllSettings()
-        unlockedTheme = theme
+        setUnlocked(theme)
     }
 
     // MARK: Persistence (App Group, so extensions can read it)
@@ -176,6 +198,16 @@ struct PairedAppsView: View {
                 Text("Unlock while you work")
             } footer: {
                 Text("Paired apps stay locked and open only during a session in that theme. Pausing for more than \(manager.pauseGraceSeconds / 60) minutes locks them again. Momentum can't stop audio that's already playing.")
+            }
+
+            if BountyStore.shared.minutes > 0 || BountyStore.shared.isOpen() {
+                Section {
+                    BountyCard().listRowInsets(EdgeInsets()).listRowBackground(Color.clear)
+                } header: {
+                    Text("Bounties")
+                } footer: {
+                    Text("Earned by finishing a goal by its deadline. They open all your paired apps.")
+                }
             }
 
             Section("Pause grace") {

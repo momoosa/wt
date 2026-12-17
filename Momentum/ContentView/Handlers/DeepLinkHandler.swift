@@ -14,7 +14,7 @@ import OSLog
 @MainActor
 @Observable
 final class PendingOpen {
-    enum Target: Equatable { case goal(String), session(String), search, newGoal }
+    enum Target: Equatable { case goal(String), session(String), start(String), finishBy(String), search, newGoal }
     
     static let shared = PendingOpen()
     var target: Target?
@@ -24,12 +24,13 @@ final class PendingOpen {
 
 extension ContentView {
     
-    /// Keeps iPhone search up to date and opens what's picked there or in the widget.
+    /// Asks about a deadline that ran out, keeps iPhone search up to date and opens what's picked there or in the widget.
     var searchHooks: some View {
         Color.clear
             .onChange(of: PendingOpen.shared.target, initial: true) { openPending() }
             .onChange(of: sessions.count, initial: true) { openPending() }
             .onChange(of: SpotlightIndex.entries(for: goals), initial: true) { SpotlightIndex.update(goals) }
+            .modifier(FinishByPrompt(session: { id in sessions.first { $0.goal?.id == id } }, picking: $v2.finishBySession))
     }
     
     /// At launch, goals wait here until today's sessions have loaded.
@@ -41,6 +42,23 @@ extension ContentView {
         case .session(let id):
             guard let session = sessions.first(where: { $0.id.uuidString == id }) else { return }
             show(session)
+        case .start(let id):
+            guard let session = sessions.first(where: { $0.goal?.id.uuidString == id }) else { return }
+            navigation.selectedTab = .home
+            // Already running or done: nothing to start. Ticks would be logged, so open those.
+            if timerManager?.activeSession?.id == session.id {
+                if timerManager?.activeSession?.isPaused == true { timerManager?.resumeTimer() }
+                navigation.showNowPlaying = true
+            } else if session.v2IsDone || session.goal?.isTickGoal == true {
+                show(session)
+            } else {
+                handleV2Play(session)
+            }
+        case .finishBy(let id):
+            guard let session = sessions.first(where: { $0.goal?.id.uuidString == id }) else { return }
+            FinishByStore.shared.missed = nil
+            navigation.selectedTab = .home
+            v2.finishBySession = session
         case .search:
             NotificationCenter.default.post(name: NSNotification.Name("OpenSearch"), object: nil)
         case .newGoal:
