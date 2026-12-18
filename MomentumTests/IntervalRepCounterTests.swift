@@ -27,9 +27,39 @@ struct IntervalRepCounterTests {
     }
 
     @Test func targets() {
-        #expect(IntervalTimerManager.countTarget("10") == 10)
-        #expect(IntervalTimerManager.countTarget("3 × 12") == 3)
-        #expect(IntervalTimerManager.countTarget("max") == nil)
+        typealias C = IntervalTimerManager.Count
+        #expect(IntervalTimerManager.count("10") == C(sets: 1, reps: 10))
+        #expect(IntervalTimerManager.count("3 × 12") == C(sets: 3, reps: 12))
+        #expect(IntervalTimerManager.count("3x12") == C(sets: 3, reps: 12))
+        #expect(IntervalTimerManager.count("3 × max") == C(sets: 3, reps: nil))
+        #expect(IntervalTimerManager.count("max") == nil)
+    }
+
+    @Test("Sets of reps count each rep, set by set")
+    func setsOfReps() {
+        let t = timer(["2 × 3", nil])
+        #expect(t.currentSetLine == "Set 1 of 2" && t.currentRepsTotal == 3)
+        t.logRep(); t.logRep()
+        #expect(t.currentRepsDone == 2)
+        t.logRep()
+        #expect(t.currentSetLine == "Set 2 of 2" && t.currentRepsDone == 0)
+        #expect(abs(t.currentIntervalProgress - 0.5) < 0.001)
+        #expect(t.liveActivitySteps?.current.countUnit == "reps · set 2 of 2")
+        t.logRep()
+        t.finishSet()
+        #expect(t.intervalSessions[0].isCompleted && t.currentIntervalIndex == 1)
+        t.stop()
+    }
+
+    @Test("Sets without a number of reps count whole sets")
+    func setsOnly() {
+        let t = timer(["2 × max", nil])
+        #expect(t.currentRepsUnit == "sets" && t.currentSetLine == nil)
+        t.logRep()
+        #expect(t.currentRepsDone == 1)
+        t.logRep()
+        #expect(t.currentIntervalIndex == 1)
+        t.stop()
     }
 
     @Test("Each tap logs one; the last finishes the step")

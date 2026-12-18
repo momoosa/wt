@@ -71,6 +71,54 @@ struct IntervalStep: Codable, Hashable, Identifiable {
     var name: String
     var kind: Kind = .effort
     var measure: Measure
+    /// How many times in a row: 10 × 1 rep, 8 × 40 s.
+    var times = 1
+    /// A break between the repeats (not after the last); 0 for none.
+    var restBetween = 0
+    /// What the break is called ("Walk"); "Rest" when nil.
+    var restName: String?
+
+    init(id: UUID = UUID(), name: String, kind: Kind = .effort, measure: Measure,
+         times: Int = 1, restBetween: Int = 0, restName: String? = nil) {
+        self.id = id
+        self.name = name
+        self.kind = kind
+        self.measure = measure
+        self.times = times
+        self.restBetween = restBetween
+        self.restName = restName
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, kind, measure, times, restBetween, restName }
+
+    /// Routines saved before repeats existed have none of the repeat fields.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(UUID.self, forKey: .id)
+        name = try c.decode(String.self, forKey: .name)
+        kind = try c.decodeIfPresent(Kind.self, forKey: .kind) ?? .effort
+        measure = try c.decode(Measure.self, forKey: .measure)
+        times = try c.decodeIfPresent(Int.self, forKey: .times) ?? 1
+        restBetween = try c.decodeIfPresent(Int.self, forKey: .restBetween) ?? 0
+        restName = try c.decodeIfPresent(String.self, forKey: .restName)
+    }
+
+    /// The steps it plays as: each repeat ("Push-up · 2 of 10"), with the breaks between.
+    var played: [IntervalStep] {
+        guard times > 1 else { return [self] }
+        return (1...times).flatMap { i -> [IntervalStep] in
+            var copy = IntervalStep(name: "\(name) · \(i) of \(times)", kind: kind, measure: measure)
+            copy.id = id
+            guard i < times, restBetween > 0 else { return [copy] }
+            return [copy, .timed(restName ?? "Rest", restBetween, .rest)]
+        }
+    }
+
+    /// "Heel stretch 30s", "10 Toe curls", with "2 × " in front when it repeats.
+    var summary: String {
+        let value = reps.map { "\($0) \(name)" } ?? "\(name) \(EditorFormat.seconds(seconds ?? 0))"
+        return times > 1 ? "\(times) × \(value)" : value
+    }
 
     var seconds: Int? { if case .timed(let s) = measure { s } else { nil } }
     var reps: String? { if case .reps(let r) = measure { r } else { nil } }
@@ -80,12 +128,22 @@ struct IntervalStep: Codable, Hashable, Identifiable {
         IntervalStep(name: name, kind: kind, measure: .timed(seconds: seconds))
     }
 
+    /// `times` in a row, with `rest` seconds between them.
+    func repeated(_ times: Int, rest: Int = 0, restName: String? = nil) -> IntervalStep {
+        var s = self
+        s.times = times
+        s.restBetween = rest
+        s.restName = restName
+        return s
+    }
+
     static func counter(_ name: String, _ reps: String) -> IntervalStep {
         IntervalStep(name: name, kind: .effort, measure: .reps(reps))
     }
 }
 
-/// A routine is a list of steps and repeat groups (one level deep). Stored as
+/// A routine is a list of steps, each of which can repeat. Repeat groups (one level deep)
+/// are how older routines repeated several steps; they still load and play. Stored as
 /// JSON in `IntervalList.layoutData`; `IntervalList.intervals` holds the flat play order.
 enum IntervalItem: Codable, Hashable {
     case step(IntervalStep)
@@ -94,8 +152,8 @@ enum IntervalItem: Codable, Hashable {
     static func expand(_ items: [IntervalItem]) -> [IntervalStep] {
         items.flatMap { item -> [IntervalStep] in
             switch item {
-            case .step(let s): return [s]
-            case .group(let times, let steps): return Array(repeating: steps, count: max(times, 1)).flatMap { $0 }
+            case .step(let s): return s.played
+            case .group(let times, let steps): return Array(repeating: steps.flatMap(\.played), count: max(times, 1)).flatMap { $0 }
             }
         }
     }
@@ -106,30 +164,31 @@ enum IntervalItem: Codable, Hashable {
 
     /// Session-line summary (README §17.6).
     static func summary(_ items: [IntervalItem]) -> String {
-        let steps = expand(items)
-        guard !steps.isEmpty else { return "No steps yet" }
-        let counted = steps.filter { $0.reps != nil }.count
-        if counted == steps.count { return "\(counted) exercises" }
+        // As written, before repeats are spelled out.
+        let written = items.flatMap { item -> [IntervalStep] in
+            switch item { case .step(let s): [s]; case .group(_, let steps): steps }
+        }
+        guard !written.isEmpty else { return "No steps yet" }
+        let counted = written.filter { $0.reps != nil }.count
+        if counted == written.count { return "\(counted) exercises" }
         if counted > 0 {
             // Mixed: read it as a sequence — "10 Toe curls → 2 × Heel stretch 30s".
-            func value(_ s: IntervalStep) -> String {
-                if let r = s.reps { return "\(r) \(s.name)" }
-                return "\(s.name) \(EditorFormat.seconds(s.seconds ?? 0))"
-            }
             let parts: [String] = items.compactMap { item in
                 switch item {
-                case .step(let s): return s.isEffort ? value(s) : nil
+                case .step(let s): return s.isEffort ? s.summary : nil
                 case .group(let times, let group):
-                    return "\(times) × " + group.filter(\.isEffort).map(value).joined(separator: " / ")
+                    return "\(times) × " + group.filter(\.isEffort).map(\.summary).joined(separator: " / ")
                 }
             }
             return parts.count > 2 ? parts.prefix(2).joined(separator: " → ") + " → …" : parts.joined(separator: " → ")
         }
         let core: String
-        if case .group(let times, let group)? = items.first(where: { if case .group = $0 { true } else { false } }) {
+        if let s = written.first(where: { $0.times > 1 && $0.isEffort }) {
+            core = s.summary + (s.restBetween > 0 ? " / \(s.restName ?? "Rest") \(EditorFormat.seconds(s.restBetween))" : "")
+        } else if case .group(let times, let group)? = items.first(where: { if case .group = $0 { true } else { false } }) {
             core = "\(times) × " + group.map { "\($0.name) \(EditorFormat.seconds($0.seconds ?? 0))" }.joined(separator: " / ")
         } else {
-            core = "\(steps.count) steps"
+            core = "\(expand(items).count) steps"
         }
         return "\(core) · \(EditorFormat.minutes(max(1, Int((Double(totalSeconds(items)) / 60).rounded()))))"
     }
@@ -180,21 +239,21 @@ enum IntervalTemplates {
     static let all: [(name: String, items: [IntervalItem])] = [
         ("Run / walk", [
             .step(.timed("Warm-up walk", 300, .rest)),
-            .group(times: 6, steps: [.timed("Run", 240), .timed("Walk", 60, .rest)]),
+            .step(.timed("Run", 240).repeated(6, rest: 60, restName: "Walk")),
             .step(.timed("Cool-down", 300, .rest)),
         ]),
         ("HIIT 40/20", [
             .step(.timed("Warm-up", 180, .rest)),
-            .group(times: 8, steps: [.timed("Work", 40), .timed("Rest", 20, .rest)]),
+            .step(.timed("Work", 40).repeated(8, rest: 20)),
             .step(.timed("Cool-down", 180, .rest)),
         ]),
         ("Pomodoro", [
-            .group(times: 4, steps: [.timed("Focus", 1500), .timed("Break", 300, .rest)]),
+            .step(.timed("Focus", 1500).repeated(4, rest: 300, restName: "Break")),
         ]),
         ("Stretch 6 × 30s", ["Hamstring", "Hip flexor", "Shoulders", "Calves", "Quads", "Back"].map { .step(.timed($0, 30)) }),
         ("Foot rehab", [
             .step(.counter("Toe curls", "10")),
-            .group(times: 2, steps: [.timed("Heel stretch", 30), .timed("Rest", 10, .rest)]),
+            .step(.timed("Heel stretch", 30).repeated(2, rest: 10)),
         ]),
         ("Sets & reps", [
             .step(.counter("Squats", "3 × 12")),

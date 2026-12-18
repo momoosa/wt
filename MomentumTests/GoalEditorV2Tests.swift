@@ -126,9 +126,31 @@ struct GoalEditorV2Tests {
     // MARK: Intervals
 
     @Test func intervalSummaries() {
-        #expect(IntervalItem.summary(IntervalTemplates.items(named: "Run / walk")) == "6 × Run 4m / Walk 1m · 40 min")
+        #expect(IntervalItem.summary(IntervalTemplates.items(named: "Run / walk")) == "6 × Run 4m / Walk 1m · 39 min")
         #expect(IntervalItem.summary(IntervalTemplates.items(named: "Foot rehab")) == "10 Toe curls → 2 × Heel stretch 30s")
-        #expect(IntervalItem.expand(IntervalTemplates.items(named: "Foot rehab")).count == 5)
+        // Toe curls, heel stretch, rest, heel stretch: no rest after the last repeat.
+        #expect(IntervalItem.expand(IntervalTemplates.items(named: "Foot rehab")).map(\.name)
+                == ["Toe curls", "Heel stretch · 1 of 2", "Rest", "Heel stretch · 2 of 2"])
+    }
+
+    @Test("Any step repeats, with a break between: 10 × 1 rep, 3 × 30 s")
+    func repeatedSteps() {
+        let items: [IntervalItem] = [.step(.counter("Push-up", "1").repeated(10, rest: 20)),
+                                     .step(.timed("Plank", 30).repeated(3))]
+        let steps = IntervalItem.expand(items)
+        #expect(steps.count == 10 + 9 + 3)
+        #expect(steps.filter { $0.name == "Rest" }.allSatisfy { $0.seconds == 20 && !$0.isEffort })
+        #expect(steps.last?.name == "Plank · 3 of 3")
+        #expect(IntervalItem.totalSeconds(items) == 9 * 20 + 3 * 30)
+        #expect(IntervalItem.summary(items) == "10 × 1 Push-up → 3 × Plank 30s")
+    }
+
+    @Test("Routines saved before repeats existed still load")
+    func oldStepsDecode() throws {
+        let old = #"[{"step":{"_0":{"id":"6F9B2C1E-0000-4000-8000-000000000001","name":"Stretch","kind":"effort","measure":{"timed":{"seconds":30}}}}}]"#
+        let items = try JSONDecoder().decode([IntervalItem].self, from: Data(old.utf8))
+        guard case .step(let s)? = items.first else { Issue.record("no step"); return }
+        #expect(s.times == 1 && s.restBetween == 0 && s.seconds == 30)
     }
 
     @Test func layoutRoundTripsThroughJSON() throws {

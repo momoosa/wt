@@ -120,7 +120,7 @@ struct IntervalRoutineScreen: View {
                     .background(theme.tint, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                     .foregroundStyle(theme.accent)
             }
-            Text("Timed steps move on by themselves; counted steps wait for you.")
+            Text("Timed steps move on by themselves; counted steps wait for you. Tap a step to repeat it.")
                 .font(Glow.body(11.5, weight: .regular)).foregroundStyle(Glow.inkSoft)
                 .padding(.horizontal, 4)
         }
@@ -143,7 +143,7 @@ struct IntervalRoutineScreen: View {
                     .padding(.horizontal, 12).padding(.vertical, 3)
                     .background(Glow.paper, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            addMenu(includeRepeat: false) { appendToGroup(i, $0) } label: {
+            addMenu { appendToGroup(i, $0) } label: {
                 Text("+ Add to repeat").font(Glow.body(12, weight: .heavy)).foregroundStyle(theme.accent)
             }
             .padding(.top, 4)
@@ -154,6 +154,7 @@ struct IntervalRoutineScreen: View {
 
     // MARK: Adding
 
+    /// Repeating is a setting on each step now; `repeatBlock` only appears in older routines' groups.
     private enum NewStep: CaseIterable {
         case timed, counted, rest, repeatBlock
 
@@ -176,10 +177,10 @@ struct IntervalRoutineScreen: View {
         }
     }
 
-    private func addMenu<L: View>(includeRepeat: Bool = true, _ pick: @escaping (NewStep) -> Void,
+    private func addMenu<L: View>(_ pick: @escaping (NewStep) -> Void,
                                   @ViewBuilder label: () -> L) -> some View {
         Menu {
-            ForEach(NewStep.allCases.filter { includeRepeat || $0 != .repeatBlock }, id: \.self) { kind in
+            ForEach(NewStep.allCases.filter { $0 != .repeatBlock }, id: \.self) { kind in
                 Button { pick(kind) } label: { Label(kind.title, systemImage: kind.symbol) }
             }
         } label: {

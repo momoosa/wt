@@ -74,36 +74,78 @@ final class IntervalTimerManager {
     /// The current step is a counter ("10 reps"): it waits for Done instead of counting down.
     var currentIsCounter: Bool { currentInterval?.isCounter ?? false }
 
-    /// What a counter step counts to: "10" is 10 reps, "3 × 10" is 3 sets. nil when
-    /// the target isn't a number ("max") — then the step just waits for Done.
-    var currentRepsTotal: Int? { currentInterval?.repsTarget.flatMap(Self.countTarget) }
+    /// What a counter step counts: "10" is 10 reps, "3 × 12" is 3 sets of 12 reps, "3 × max"
+    /// is 3 sets. nil when nothing is a number ("max"): the step just waits for Done.
+    struct Count: Equatable {
+        var sets: Int
+        /// Reps in each set; nil counts whole sets.
+        var reps: Int?
 
-    /// Reps (or sets) logged on the current counter step. Stored in the session's
-    /// elapsedSeconds, which counter steps otherwise don't use.
-    var currentRepsDone: Int { currentIsCounter ? (currentIntervalSession?.elapsedSeconds ?? 0) : 0 }
+        /// Taps to finish the step.
+        var taps: Int { sets * (reps ?? 1) }
 
-    /// "3 × 10" counts sets; a plain number counts reps.
-    static func countTarget(_ target: String) -> Int? {
+        /// Where `done` taps leave you: the set you're on (from 1), and reps logged in it.
+        func position(_ done: Int) -> (set: Int, reps: Int) {
+            guard let reps else { return (min(done + 1, sets), done) }
+            let set = min(done / reps, sets - 1)
+            return (set + 1, done - set * reps)
+        }
+    }
+
+    static func count(_ target: String) -> Count? {
         let parts = target.split(whereSeparator: { $0 == "×" || $0 == "x" || $0 == "X" })
             .map { $0.trimmingCharacters(in: .whitespaces) }
-        guard let first = parts.first, let n = Int(first), n > 0 else { return nil }
-        return n
+        let numbers = parts.map { Int($0).flatMap { $0 > 0 ? $0 : nil } }
+        switch numbers.count {
+        case 1: return numbers[0].map { Count(sets: 1, reps: $0) }
+        case 2...: return numbers[0].map { Count(sets: $0, reps: numbers[1]) }
+        default: return nil
+        }
     }
 
-    /// Unit for the counter: sets for "3 × 10", reps otherwise.
-    var currentRepsUnit: String {
-        (currentInterval?.repsTarget?.contains("×") ?? false) ? "sets" : "reps"
+    var currentCount: Count? { currentInterval?.repsTarget.flatMap(Self.count) }
+
+    /// What the current set counts to: its reps, or the number of sets when only sets count.
+    var currentRepsTotal: Int? { currentCount.map { $0.reps ?? $0.sets } }
+
+    /// Taps on the current counter step, across its sets. Stored in the session's
+    /// elapsedSeconds, which counter steps otherwise don't use.
+    private var currentTaps: Int { currentIsCounter ? (currentIntervalSession?.elapsedSeconds ?? 0) : 0 }
+
+    /// Reps logged in the current set (or sets, when only sets count).
+    var currentRepsDone: Int { currentCount?.position(currentTaps).reps ?? currentTaps }
+
+    /// "Set 2 of 3" while a step has several sets of reps.
+    var currentSetLine: String? {
+        guard let count = currentCount, count.sets > 1, count.reps != nil else { return nil }
+        return "Set \(count.position(currentTaps).set) of \(count.sets)"
     }
 
-    /// Logs one rep (or set). Reaching the target finishes the step.
+    var currentRepsUnit: String { currentCount?.reps == nil ? "sets" : "reps" }
+
+    /// Logs one rep (or set). The last rep of a set starts the next; the last of all finishes the step.
     func logRep() {
         guard currentIsCounter, let current = currentIntervalSession else { return }
-        guard let total = currentRepsTotal else { skipToNext(); return }
-        current.elapsedSeconds = min(current.elapsedSeconds + 1, total)
-        if current.elapsedSeconds >= total {
+        guard let count = currentCount else { skipToNext(); return }
+        current.elapsedSeconds = min(current.elapsedSeconds + 1, count.taps)
+        finishIfDone(current, count)
+    }
+
+    /// Counts the rest of the current set as done, for when the reps weren't tapped one by one.
+    func finishSet() {
+        guard currentIsCounter, let current = currentIntervalSession else { return }
+        guard let count = currentCount, let reps = count.reps else { logRep(); return }
+        current.elapsedSeconds = min((current.elapsedSeconds / reps + 1) * reps, count.taps)
+        finishIfDone(current, count)
+    }
+
+    private func finishIfDone(_ current: IntervalSession, _ count: Count) {
+        if current.elapsedSeconds >= count.taps {
             completeCurrentInterval()
         } else {
-            HapticFeedbackManager.trigger(.light)
+            // A firmer tap when a set is finished.
+            let setDone = count.reps.map { current.elapsedSeconds % $0 == 0 } ?? false
+            HapticFeedbackManager.trigger(setDone ? .medium : .light)
             onStepChange?()
         }
     }
@@ -120,8 +162,8 @@ final class IntervalTimerManager {
     var currentIntervalProgress: Double {
         guard let interval = currentInterval else { return 0 }
         if interval.isCounter {
-            guard let reps = currentRepsTotal else { return 0 }
-            return Double(currentRepsDone) / Double(reps)
+            guard let taps = currentCount?.taps else { return 0 }
+            return Double(currentTaps) / Double(taps)
         }
         let total = interval.durationSeconds
         guard total > 0 else { return 0 }
@@ -609,11 +651,16 @@ final class IntervalTimerManager {
         guard intervalSessions.indices.contains(index), let interval = intervalSessions[index].interval else { return nil }
         let seconds = TimeInterval(interval.durationSeconds)
         let runs = !interval.isCounter
+        let count = interval.repsTarget.flatMap(Self.count)
+        let taps = interval.isCounter ? intervalSessions[index].elapsedSeconds : 0
         return .init(name: interval.name, index: index, total: intervalSessions.count,
                      startsAt: runs ? start : nil, endsAt: runs ? start?.addingTimeInterval(seconds) : nil,
                      duration: seconds, remaining: seconds, isCounter: interval.isCounter,
-                     countDone: interval.isCounter ? intervalSessions[index].elapsedSeconds : 0,
-                     countTotal: interval.repsTarget.flatMap(Self.countTarget),
-                     countUnit: (interval.repsTarget?.contains("×") ?? false) ? "sets" : "reps")
+                     countDone: count.map { $0.position(taps).reps } ?? taps,
+                     countTotal: count.map { $0.reps ?? $0.sets },
+                     countUnit: count.map { c in
+                         guard let _ = c.reps, c.sets > 1 else { return c.reps == nil ? "sets" : "reps" }
+                         return "reps · set \(c.position(taps).set) of \(c.sets)"
+                     } ?? "reps")
     }
 }

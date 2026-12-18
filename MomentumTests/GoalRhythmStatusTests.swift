@@ -140,7 +140,9 @@ struct GoalRhythmStatusTests {
         let today = try #require(goal.cardStatus().today)
         #expect(today.target == 6_000)
         #expect(today.doneLine == "\(23_369.formatted()) steps today")
-        #expect(goal.nextPlan(now: .now) == "Tomorrow morning · \(6_000.formatted()) steps")
+        // A Tuesday, so the weekend never moves the next plan to Monday.
+        let tuesday = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
+        #expect(goal.nextPlan(now: tuesday) == "Tomorrow morning · \(6_000.formatted()) steps")
     }
 
     @Test func stepsGoalSavedFromV2EditorKeepsItsDailyCount() throws {

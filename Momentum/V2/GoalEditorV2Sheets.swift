@@ -453,7 +453,7 @@ struct StepSheet: View {
                     .padding(.top, 14).padding(.horizontal, 2)
 
                 if let reps = step.reps {
-                    EditorPresets(values: ["5", "10", "15", "20", "3 × 10"], selection: reps,
+                    EditorPresets(values: ["1", "5", "10", "15", "20", "3 × 10"], selection: reps,
                                   theme: theme, label: EditorFormat.reps) { r in update { $0.measure = .reps(r) } }
                 } else {
                     EditorDurationField(value: Binding(get: { step.seconds ?? 30 },
@@ -463,6 +463,8 @@ struct StepSheet: View {
                     EditorPresets(values: [30, 60, 120, 300, 600], selection: step.seconds ?? 30,
                                   theme: theme, label: EditorFormat.seconds) { v in update { $0.measure = .timed(seconds: v) } }
                 }
+
+                repeats(step)
 
                 Button {
                     IntervalItem.remove(&items, at: path)
@@ -480,6 +482,48 @@ struct StepSheet: View {
 
     private func update(_ change: (inout IntervalStep) -> Void) {
         IntervalItem.update(&items, at: path, change)
+    }
+
+    /// How many times in a row, and the break between.
+    @ViewBuilder private func repeats(_ step: IntervalStep) -> some View {
+        Text("REPEAT").font(Glow.label(10.5)).tracking(1.3).foregroundStyle(Glow.inkSoft)
+            .padding(.top, 16).padding(.horizontal, 2)
+        HStack(spacing: 10) {
+            Text(step.times == 1 ? "Once" : "\(step.times) times in a row")
+                .font(Glow.body(15, weight: .heavy))
+                .contentTransition(.numericText())
+            Spacer()
+            stepper("minus", label: "Fewer times", enabled: step.times > 1) { update { $0.times = max(1, $0.times - 1) } }
+            stepper("plus", label: "More times", enabled: step.times < 50) {
+                update { s in
+                    s.times = min(50, s.times + 1)
+                    // A first repeat gets a short breather; it's one tap to change.
+                    if s.times == 2, s.restBetween == 0, s.isEffort { s.restBetween = 15 }
+                }
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 10)
+        .background(Glow.card, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .padding(.top, 8)
+        if step.times > 1 {
+            Text("BREAK BETWEEN").font(Glow.label(10.5)).tracking(1.3).foregroundStyle(Glow.inkSoft)
+                .padding(.top, 14).padding(.horizontal, 2)
+            EditorPresets(values: [0, 5, 10, 15, 30, 60, 90, 120], selection: step.restBetween, theme: theme,
+                          label: { $0 == 0 ? "None" : EditorFormat.seconds($0) }) { v in update { $0.restBetween = v } }
+        }
+    }
+
+    private func stepper(_ symbol: String, label: String, enabled: Bool, action: @escaping () -> Void) -> some View {
+        Button { withAnimation(.snappy) { action() } } label: {
+            Image(systemName: symbol).font(.system(size: 14, weight: .heavy))
+                .foregroundStyle(theme.accent)
+                .frame(width: 36, height: 36)
+                .background(theme.tint, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .disabled(!enabled)
+        .opacity(enabled ? 1 : 0.4)
+        .accessibilityLabel(label)
     }
 
     private func kindButton(_ label: String, _ kind: IntervalStep.Kind, _ step: IntervalStep) -> some View {
@@ -549,13 +593,20 @@ struct IntervalStepRow: View {
                     .fill(step.isEffort ? theme.accent : .clear)
                     .overlay(Circle().strokeBorder(step.isEffort ? theme.accent : Glow.inkDim, lineWidth: 2))
                     .frame(width: 10, height: 10)
-                Text(step.name.isEmpty ? "Step" : step.name)
-                    .font(Glow.body(14, weight: step.isEffort ? .heavy : .semibold))
-                    .foregroundStyle(step.isEffort ? Glow.ink : Glow.inkSoft)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(step.name.isEmpty ? "Step" : step.name)
+                        .font(Glow.body(14, weight: step.isEffort ? .heavy : .semibold))
+                        .foregroundStyle(step.isEffort ? Glow.ink : Glow.inkSoft)
+                    if step.times > 1 {
+                        Text("\(step.times) times" + (step.restBetween > 0 ? " · \(EditorFormat.seconds(step.restBetween)) \((step.restName ?? "rest").lowercased()) between" : ""))
+                            .font(Glow.body(11.5, weight: .semibold)).foregroundStyle(Glow.inkSoft)
+                    }
+                }
                 Spacer()
                 HStack(spacing: 4) {
                     Text(step.reps != nil ? "#" : "◷").font(.system(size: 10)).opacity(0.7)
-                    Text(step.reps.map(EditorFormat.reps) ?? EditorFormat.seconds(step.seconds ?? 0))
+                    Text((step.reps.map(EditorFormat.reps) ?? EditorFormat.seconds(step.seconds ?? 0))
+                         + (step.times > 1 ? " × \(step.times)" : ""))
                 }
                 .font(Glow.body(12.5, weight: .heavy))
                 .foregroundStyle(step.isEffort ? theme.accent : Glow.ink)
@@ -568,7 +619,7 @@ struct IntervalStepRow: View {
         }
         .buttonStyle(.plain)
         .overlay(alignment: .top) { if divider { Rectangle().fill(Glow.hairline).frame(height: 1) } }
-        .accessibilityLabel("\(step.name), \(step.reps.map(EditorFormat.reps) ?? EditorFormat.seconds(step.seconds ?? 0)), \(step.isEffort ? "effort" : "rest")")
+        .accessibilityLabel("\(step.name), \(step.reps.map(EditorFormat.reps) ?? EditorFormat.seconds(step.seconds ?? 0))\(step.times > 1 ? ", \(step.times) times" : ""), \(step.isEffort ? "effort" : "rest")")
     }
 }
 

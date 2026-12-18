@@ -86,7 +86,7 @@ struct NowPlayingV2View: View {
                             .onTapGesture { if hasIntervals { toggleList() } }
                         Spacer(minLength: 12)
                         if hasIntervals, let name = intervalTimer.currentIntervalName {
-                            Text(intervalTimer.currentInterval?.repsTarget.map { "Now: \(name) · \(Self.repsLine($0, timer: intervalTimer))" }
+                            Text(intervalTimer.currentInterval?.repsTarget.map { (["Now: \(name)", intervalTimer.currentSetLine, Self.repsLine($0, timer: intervalTimer)] as [String?]).compactMap { $0 }.joined(separator: " · ") }
                                  ?? "Now: \(name) · \(Self.clock(TimeInterval(intervalTimer.secondsRemaining))) left")
                                 .font(Glow.body(14, weight: .bold))
                                 .monospacedDigit()
@@ -431,6 +431,9 @@ struct NowPlayingV2View: View {
             }
             .contextMenu {
                 if intervalTimer.currentIsCounter {
+                    if intervalTimer.currentSetLine != nil {
+                        Button("Finish this set", systemImage: "checkmark") { intervalTimer.finishSet() }
+                    }
                     Button("Skip step", systemImage: "forward.end.fill") { intervalTimer.skipToNext() }
                 }
             }
@@ -490,7 +493,7 @@ struct NowPlayingV2View: View {
         r.allSatisfy(\.isNumber) ? "\(r) reps" : r
     }
 
-    /// The current counter step: "4 of 10 reps", "1 of 3 sets", or the bare target.
+    /// The current counter step: "4 of 10 reps" (in the current set), "1 of 3 sets", or the bare target.
     static func repsLine(_ r: String, timer: IntervalTimerManager) -> String {
         guard let total = timer.currentRepsTotal else { return reps(r) }
         return "\(timer.currentRepsDone) of \(total) \(timer.currentRepsUnit)"
@@ -514,7 +517,7 @@ private struct IntervalSetlist: View {
             VStack(spacing: 10) {
                 if let name = timer.currentIntervalName {
                     VStack(alignment: .leading, spacing: 8) {
-                        GlowSectionLabel(text: "Now", color: theme.ink.opacity(0.7))
+                        GlowSectionLabel(text: ["Now", timer.currentSetLine].compactMap { $0 }.joined(separator: " · "), color: theme.ink.opacity(0.7))
                         HStack(alignment: .firstTextBaseline) {
                             Text(name).font(Glow.heading(24))
                             Spacer()
