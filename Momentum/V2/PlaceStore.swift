@@ -81,6 +81,11 @@ final class PlaceStore {
         UserDefaults.v2.set(starts, forKey: Self.startsKey)
     }
 
+    /// The places a goal's recent starts were at, oldest first.
+    func startPlaces(for goalID: UUID) -> [MomentPlace] {
+        (starts[goalID.uuidString] ?? []).compactMap(MomentPlace.init)
+    }
+
     /// The saved place a goal is usually started at: 3+ times and most of its starts.
     func usualPlace(for goalID: UUID) -> MomentPlace? {
         Self.usual(in: (starts[goalID.uuidString] ?? []).compactMap(MomentPlace.init))

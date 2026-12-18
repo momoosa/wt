@@ -59,6 +59,11 @@ struct TodayV3View: View {
                             .transition(.move(edge: .top).combined(with: .opacity))
                     }
 
+                    if let pattern = PatternSuggestionStore.shared.current(for: sessions, now: now) {
+                        PatternSuggestionCard(suggestion: pattern)
+                            .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
                     if let next = snap.nextUp {
                         NothingFitsCard(title: next.title, reason: next.reason)
                     }
