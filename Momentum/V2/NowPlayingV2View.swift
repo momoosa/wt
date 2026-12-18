@@ -511,71 +511,318 @@ struct NowPlayingV2View: View {
 private struct IntervalSetlist: View {
     let timer: IntervalTimerManager
     let theme: GlowTheme
+    @Namespace private var highlight
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The set just finished, shown for a moment before the count starts again from 0.
+    @State private var finishedSet: Int?
+    @State private var finishedSetTask: Task<Void, Never>?
+
+    private struct SetKey: Equatable { var step: Int; var set: Int? }
 
     var body: some View {
-        ScrollView {
-            VStack(spacing: 10) {
-                if let name = timer.currentIntervalName {
-                    VStack(alignment: .leading, spacing: 8) {
-                        GlowSectionLabel(text: ["Now", timer.currentSetLine].compactMap { $0 }.joined(separator: " · "), color: theme.ink.opacity(0.7))
-                        HStack(alignment: .firstTextBaseline) {
-                            Text(name).font(Glow.heading(24))
-                            Spacer()
-                            Text(timer.currentInterval?.repsTarget.map { NowPlayingV2View.repsLine($0, timer: timer) }
-                                 ?? NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining)))
-                                .font(Glow.text(28, weight: .heavy))
-                                .monospacedDigit()
-                                .tickingNumbers(timer.currentIsCounter ? timer.currentRepsDone : timer.secondsRemaining)
-                        }
-                        GlowPaceBar(fraction: timer.currentIntervalProgress, fill: theme.ink, animated: true)
-                            // A fresh bar per step, so it starts empty instead of sweeping back.
-                            .id(timer.currentIntervalIndex)
-                        HStack {
-                            Text("\(timer.currentIntervalIndex + 1) of \(timer.totalIntervals)")
-                            Spacer()
-                            if let next = nextName { Text("Next: \(next)") }
-                        }
-                        .font(Glow.body(12.5, weight: .bold))
-                        .opacity(0.75)
+        ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: 10) {
+                    ForEach(Array(timer.intervalSessions.enumerated()), id: \.element.id) { index, item in
+                        cell(item, index: index, isCurrent: index == timer.currentIntervalIndex && !item.isCompleted)
+                            .id(index)
                     }
-                    .padding(16)
-                    .background(.white.opacity(0.5), in: RoundedRectangle(cornerRadius: 20, style: .continuous))
                 }
-
-                ForEach(Array(timer.intervalSessions.enumerated()), id: \.element.id) { index, item in
-                    let isCurrent = index == timer.currentIntervalIndex
-                    HStack(spacing: 12) {
-                        Image(systemName: item.isCompleted ? "checkmark.circle.fill" : (isCurrent ? "play.circle.fill" : "circle"))
-                            .font(.system(size: 18, weight: .bold))
-                        Text(item.interval?.name ?? "Interval")
-                            .font(Glow.body(15, weight: isCurrent ? .heavy : .semibold))
-                            .strikethrough(item.isCompleted)
-                        Spacer()
-                        Text(item.interval?.repsTarget.map(NowPlayingV2View.reps)
-                             ?? (isCurrent
-                                 ? "\(NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining))) left"
-                                 : NowPlayingV2View.clock(TimeInterval(item.interval?.durationSeconds ?? 0))))
-                            .font(Glow.body(13, weight: .bold))
-                            .monospacedDigit()
-                            .tickingNumbers(isCurrent ? timer.secondsRemaining : 0)
-                    }
-                    .opacity(item.isCompleted ? 0.5 : 1)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 12)
-                    .background(isCurrent ? Color.white.opacity(0.55) : Color.white.opacity(0.22),
-                                in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-                    .onTapGesture { timer.skipTo(index: index) }
+                .padding(.bottom, 12)
+                // One spring for the whole switch: the highlight slides, one step folds
+                // open while the last folds shut.
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.82),
+                           value: timer.currentIntervalIndex)
+            }
+            .scrollIndicators(.hidden)
+            .onAppear { proxy.scrollTo(timer.currentIntervalIndex, anchor: .center) }
+            .onChange(of: timer.currentIntervalIndex) { _, i in
+                withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { proxy.scrollTo(i, anchor: .center) }
+            }
+            .onChange(of: SetKey(step: timer.currentIntervalIndex, set: timer.currentSet?.number)) { old, new in
+                // Moved on to the next set of the same step: say so, briefly.
+                guard old.step == new.step, let was = old.set, let now = new.set, now == was + 1 else {
+                    if old.step != new.step { finishedSet = nil }
+                    return
+                }
+                finishedSetTask?.cancel()
+                withAnimation(.snappy) { finishedSet = was }
+                finishedSetTask = Task {
+                    try? await Task.sleep(for: .seconds(1.6))
+                    guard !Task.isCancelled else { return }
+                    withAnimation(.snappy) { finishedSet = nil }
                 }
             }
-            .padding(.bottom, 12)
         }
-        .scrollIndicators(.hidden)
+    }
+
+    /// Every step is the same view, so switching steps animates its size and contents
+    /// rather than swapping one view for another. Tapping the current counted step logs one;
+    /// tapping another step jumps to it.
+    private func cell(_ item: IntervalSession, index: Int, isCurrent: Bool) -> some View {
+        // The few seconds before a step starts: the same card, counting you in.
+        let ready = isCurrent && timer.phase == .transition
+        return VStack(alignment: .leading, spacing: isCurrent ? 8 : 0) {
+            if isCurrent {
+                HStack {
+                    GlowSectionLabel(text: ready ? "Get ready" : "Now", color: theme.ink.opacity(0.7))
+                    Spacer()
+                    if let set = timer.currentSet {
+                        Text("Set \(set.number) of \(set.of)")
+                            .font(Glow.body(13, weight: .heavy))
+                            .foregroundStyle(.white)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(theme.ink, in: Capsule())
+                            .contentTransition(.numericText(value: Double(set.number)))
+                            .accessibilityLabel("Set \(set.number) of \(set.of)")
+                    }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 12) {
+                if !isCurrent {
+                    Image(systemName: item.isCompleted ? "checkmark.circle.fill" : "circle")
+                        .font(.system(size: 18, weight: .bold))
+                        .transition(.opacity.combined(with: .scale(scale: 0.5)))
+                }
+                Text(item.interval?.name ?? "Interval")
+                    .font(isCurrent ? Glow.heading(24) : Glow.body(15, weight: .semibold))
+                    .strikethrough(item.isCompleted)
+                Spacer()
+                Group {
+                    if ready {
+                        Text("\(timer.transitionSecondsRemaining)")
+                            .font(Glow.text(34, weight: .heavy))
+                            .tickingNumbers(timer.transitionSecondsRemaining)
+                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                            .accessibilityLabel("Starts in \(timer.transitionSecondsRemaining) seconds")
+                    } else if isCurrent, let finishedSet {
+                        Label("Set \(finishedSet) done", systemImage: "checkmark.circle.fill")
+                            .font(Glow.text(22, weight: .heavy))
+                            .transition(.scale(scale: 0.8).combined(with: .opacity))
+                    } else if isCurrent {
+                        Text(timer.currentInterval?.repsTarget.map { NowPlayingV2View.repsLine($0, timer: timer) }
+                             ?? NowPlayingV2View.clock(TimeInterval(timer.secondsRemaining)))
+                            .font(Glow.text(28, weight: .heavy))
+                            .tickingNumbers(timer.currentIsCounter ? timer.currentRepsDone : timer.secondsRemaining)
+                            .transition(.opacity)
+                    } else {
+                        Text(item.interval?.repsTarget.map(NowPlayingV2View.reps)
+                             ?? NowPlayingV2View.clock(TimeInterval(item.interval?.durationSeconds ?? 0)))
+                            .font(Glow.body(13, weight: .bold))
+                    }
+                }
+                .monospacedDigit()
+            }
+            if isCurrent {
+                VStack(alignment: .leading, spacing: 8) {
+                    if ready {
+                        GlowPaceBar(fraction: timer.transitionProgress, fill: theme.ink.opacity(0.45), animated: true)
+                            .id("ready-\(index)")
+                    } else if let set = timer.currentSet, let reps = timer.currentRepsTotal, reps > 0 {
+                        SetBar(sets: set.of, current: set.number,
+                               fraction: Double(timer.currentRepsDone) / Double(reps), fill: theme.ink)
+                            .id("bar-\(index)")
+                    } else {
+                        GlowPaceBar(fraction: timer.currentIntervalProgress, fill: theme.ink, animated: true)
+                            // A fresh bar per step, so it starts empty instead of sweeping back.
+                            .id("bar-\(index)")
+                    }
+                    HStack {
+                        Text("\(index + 1) of \(timer.totalIntervals)")
+                        Spacer()
+                        if ready {
+                            Text("Up: " + (item.interval?.repsTarget.map(NowPlayingV2View.reps)
+                                           ?? NowPlayingV2View.clock(TimeInterval(item.interval?.durationSeconds ?? 0))))
+                        } else if let next = nextName { Text("Next: \(next)") }
+                    }
+                    .font(Glow.body(12.5, weight: .bold))
+                    .opacity(0.75)
+                    if ready { readyButtons }
+                    else if timer.currentIsCounter { countButtons }
+                    else { timedButtons(isRest: item.interval?.kind == .breakTime) }
+                }
+                .transition(.opacity.combined(with: .move(edge: .top)))
+            }
+        }
+        .opacity(item.isCompleted && !isCurrent ? 0.5 : 1)
+        .padding(.horizontal, isCurrent ? 16 : 14)
+        .padding(.vertical, isCurrent ? 16 : 12)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            ZStack {
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.22))
+                if isCurrent {
+                    // The highlight is one shape that moves from step to step.
+                    RoundedRectangle(cornerRadius: 20, style: .continuous)
+                        .fill(.white.opacity(0.6))
+                        .matchedGeometryEffect(id: "current", in: highlight)
+                }
+            }
+        }
+        .clipped()
+        .contentShape(RoundedRectangle(cornerRadius: isCurrent ? 20 : 14, style: .continuous))
+        .onTapGesture {
+            if !isCurrent { timer.skipTo(index: index) } else if !ready && timer.currentIsCounter { timer.logRep() }
+        }
+        .contextMenu {
+            if isCurrent {
+                if timer.currentIsCounter, timer.currentSetLine != nil {
+                    Button("Finish this set", systemImage: "checkmark") { timer.finishSet() }
+                }
+                Button("Skip step", systemImage: "forward.end.fill") { timer.skipToNext() }
+            } else {
+                Button("Jump to this step", systemImage: "arrow.turn.down.right") { timer.skipTo(index: index) }
+            }
+        }
+        // The current card keeps its buttons separate for VoiceOver; other rows read as one.
+        .accessibilityElement(children: isCurrent ? .contain : .combine)
+        .accessibilityAddTraits(isCurrent ? [] : .isButton)
+        .accessibilityHint(isCurrent ? "" : "Jumps to this step")
+    }
+
+    /// The way to count: a big +1 (or Done, for "max"), with a small undo beside it.
+    private var countButtons: some View {
+        HStack(spacing: 10) {
+            Button { timer.undoRep() } label: {
+                Image(systemName: "minus")
+                    .font(.system(size: 17, weight: .heavy))
+                    .frame(width: 52, height: 52)
+                    .background(theme.ink.opacity(0.1), in: Circle())
+            }
+            .disabled(timer.currentRepsDone == 0)
+            .opacity(timer.currentRepsDone == 0 ? 0.35 : 1)
+            .accessibilityLabel("Take one back")
+
+            Button { timer.logRep() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: timer.currentRepsTotal == nil ? "checkmark" : "plus")
+                        .font(.system(size: 17, weight: .black))
+                    Text(timer.currentRepsTotal == nil ? "Done" : (timer.currentRepsUnit == "sets" ? "1 set" : "1 rep"))
+                        .font(Glow.body(17, weight: .heavy))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(theme.ink, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(CountPressStyle())
+            .accessibilityLabel(timer.currentRepsTotal == nil ? "Done"
+                                : "Log one, \(timer.currentRepsDone) of \(timer.currentRepsTotal ?? 0) done")
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+    }
+
+    /// In the get-ready gap: a few more seconds, or go now.
+    private var readyButtons: some View {
+        HStack(spacing: 10) {
+            Button { timer.extendTransition(by: 5) } label: {
+                Text("+5")
+                    .font(Glow.body(14, weight: .heavy))
+                    .monospacedDigit()
+                    .frame(width: 52, height: 52)
+                    .background(theme.ink.opacity(0.1), in: Circle())
+            }
+            .buttonStyle(CountPressStyle())
+            .accessibilityLabel("Five more seconds")
+            Button { timer.startNow() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: "play.fill").font(.system(size: 15, weight: .black))
+                    Text("Start now").font(Glow.body(17, weight: .heavy))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(theme.ink, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(CountPressStyle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 4)
+    }
+
+    /// For a timed step: ±15 s on this step only, and a way to end it now.
+    private func timedButtons(isRest: Bool) -> some View {
+        let enabled = timer.canAdjustCurrent
+        return HStack(spacing: 10) {
+            adjustButton(-15, "Take 15 seconds off this step")
+                .disabled(!enabled || timer.secondsRemaining <= 5)
+            adjustButton(15, "Add 15 seconds to this step")
+                .disabled(!enabled)
+            Button { timer.endCurrentEarly() } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: isRest ? "forward.fill" : "checkmark")
+                        .font(.system(size: 15, weight: .black))
+                    Text(isRest ? "Skip rest" : "Done early")
+                        .font(Glow.body(17, weight: .heavy))
+                }
+                .foregroundStyle(.white)
+                .frame(maxWidth: .infinity, minHeight: 52)
+                .background(theme.ink, in: Capsule())
+                .contentShape(Capsule())
+            }
+            .buttonStyle(CountPressStyle())
+            .disabled(!enabled)
+            .accessibilityHint(isRest ? "Starts the next step now" : "Ends this step, keeping the time you did")
+        }
+        .buttonStyle(.plain)
+        .opacity(enabled ? 1 : 0.5)
+        .padding(.top, 4)
+    }
+
+    private func adjustButton(_ delta: Int, _ label: String) -> some View {
+        Button { timer.adjustCurrent(by: delta) } label: {
+            Text(delta > 0 ? "+15" : "−15")
+                .font(Glow.body(14, weight: .heavy))
+                .monospacedDigit()
+                .frame(width: 52, height: 52)
+                .background(theme.ink.opacity(0.1), in: Circle())
+        }
+        .buttonStyle(CountPressStyle())
+        .accessibilityLabel(label)
     }
 
     private var nextName: String? {
         let next = timer.currentIntervalIndex + 1
         guard next < timer.intervalSessions.count else { return nil }
         return timer.intervalSessions[next].interval?.name
+    }
+}
+
+/// One segment per set: finished sets stay full, the current one fills as you count.
+private struct SetBar: View {
+    let sets: Int
+    let current: Int
+    let fraction: Double
+    let fill: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            ForEach(1...max(sets, 1), id: \.self) { n in
+                GeometryReader { geo in
+                    ZStack(alignment: .leading) {
+                        Capsule().fill(fill.opacity(0.15))
+                        Capsule().fill(fill)
+                            .frame(width: geo.size.width * (n < current ? 1 : n == current ? min(max(fraction, 0), 1) : 0))
+                    }
+                }
+                .frame(height: 8)
+            }
+        }
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: fraction)
+        .animation(.spring(response: 0.35, dampingFraction: 0.8), value: current)
+        .accessibilityHidden(true)
+    }
+}
+
+/// Squashes a little under the finger, so each count feels pressed.
+private struct CountPressStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed ? 0.95 : 1)
+            .animation(.spring(response: 0.2, dampingFraction: 0.6), value: configuration.isPressed)
     }
 }
 

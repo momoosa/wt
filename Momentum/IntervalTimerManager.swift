@@ -34,6 +34,8 @@ final class IntervalTimerManager {
     
     /// Seconds remaining in the current interval countdown
     private(set) var secondsRemaining: Int = 0
+    /// Seconds added to (or taken off) the step you're on with ±15 s. Gone at the next step.
+    private(set) var currentExtraSeconds = 0
     
     /// The ordered list of interval sessions being played
     private(set) var intervalSessions: [IntervalSession] = []
@@ -43,6 +45,8 @@ final class IntervalTimerManager {
     
     /// Duration of the transition period between intervals
     let transitionDuration: Int = 5
+    /// This gap's length, once "+5" has been tapped.
+    private(set) var currentTransitionLength: Int = 5
     
     // MARK: - Callbacks
     
@@ -115,6 +119,12 @@ final class IntervalTimerManager {
     /// Reps logged in the current set (or sets, when only sets count).
     var currentRepsDone: Int { currentCount?.position(currentTaps).reps ?? currentTaps }
 
+    /// Which set you're on and how many there are, while a step has several sets of reps.
+    var currentSet: (number: Int, of: Int)? {
+        guard let count = currentCount, count.sets > 1, count.reps != nil else { return nil }
+        return (count.position(currentTaps).set, count.sets)
+    }
+
     /// "Set 2 of 3" while a step has several sets of reps.
     var currentSetLine: String? {
         guard let count = currentCount, count.sets > 1, count.reps != nil else { return nil }
@@ -129,6 +139,14 @@ final class IntervalTimerManager {
         guard let count = currentCount else { skipToNext(); return }
         current.elapsedSeconds = min(current.elapsedSeconds + 1, count.taps)
         finishIfDone(current, count)
+    }
+
+    /// Takes back the last rep logged on this step, for a mis-tap.
+    func undoRep() {
+        guard currentIsCounter, let current = currentIntervalSession, current.elapsedSeconds > 0 else { return }
+        current.elapsedSeconds -= 1
+        HapticFeedbackManager.trigger(.light)
+        onStepChange?()
     }
 
     /// Counts the rest of the current set as done, for when the reps weren't tapped one by one.
@@ -158,6 +176,61 @@ final class IntervalTimerManager {
         intervalSessions.filter(\.isCompleted).count
     }
     
+    /// The current timed step's length, with any time added or taken off.
+    var currentDuration: Int { (currentInterval?.durationSeconds ?? 0) + currentExtraSeconds }
+
+    /// ±15 s and the like are only for a timed step that's running or paused, not its break.
+    var canAdjustCurrent: Bool { !currentIsCounter && (phase == .playing || phase == .paused) }
+
+    /// Adds or takes off time from the current timed step only. Never leaves less than 5 s.
+    func adjustCurrent(by delta: Int) {
+        guard canAdjustCurrent else { return }
+        catchUp()
+        guard canAdjustCurrent else { return }
+        let left = max(5, secondsRemaining + delta)
+        guard left != secondsRemaining else { return }
+        currentExtraSeconds += left - secondsRemaining
+        secondsRemaining = left
+        if phase == .playing { deadline = now().addingTimeInterval(TimeInterval(left)) }
+        HapticFeedbackManager.trigger(.light)
+        onStepChange?()
+    }
+
+    /// Ends the current timed step now ("Skip rest", "Done early"), keeping only the time
+    /// actually spent on it.
+    func endCurrentEarly() {
+        guard canAdjustCurrent, let current = currentIntervalSession else { return }
+        catchUp()
+        guard canAdjustCurrent, current === currentIntervalSession else { return }
+        current.elapsedSeconds = max(0, currentDuration - secondsRemaining)
+        current.isCompleted = true
+        onIntervalComplete?(current)
+        advanceToNextInterval()
+    }
+
+    /// "Start now" in the get-ready gap between steps.
+    func startNow() {
+        guard phase == .transition else { return }
+        finishTransition(at: now(), quiet: false)
+        if timer == nil { startTimer() }
+    }
+
+    /// "+5" in the get-ready gap: a little longer to get into position.
+    func extendTransition(by seconds: Int = 5) {
+        guard phase == .transition, let end = deadline else { return }
+        deadline = end.addingTimeInterval(TimeInterval(seconds))
+        transitionSecondsRemaining += seconds
+        currentTransitionLength += seconds
+        HapticFeedbackManager.trigger(.light)
+        onStepChange?()
+    }
+
+    /// How far through the get-ready gap you are (0 to 1).
+    var transitionProgress: Double {
+        guard currentTransitionLength > 0 else { return 0 }
+        return min(1, max(0, 1 - Double(transitionSecondsRemaining) / Double(currentTransitionLength)))
+    }
+
     /// Progress through the current interval (0.0 to 1.0)
     var currentIntervalProgress: Double {
         guard let interval = currentInterval else { return 0 }
@@ -165,10 +238,10 @@ final class IntervalTimerManager {
             guard let taps = currentCount?.taps else { return 0 }
             return Double(currentTaps) / Double(taps)
         }
-        let total = interval.durationSeconds
+        let total = currentDuration
         guard total > 0 else { return 0 }
         let elapsed = total - secondsRemaining
-        return Double(elapsed) / Double(total)
+        return min(1, max(0, Double(elapsed) / Double(total)))
     }
     
     /// Overall progress through all intervals (0.0 to 1.0)
@@ -183,8 +256,7 @@ final class IntervalTimerManager {
             if session.isCompleted {
                 elapsedTotal += session.interval?.durationSeconds ?? 0
             } else if index == currentIntervalIndex {
-                let duration = session.interval?.durationSeconds ?? 0
-                elapsedTotal += duration - secondsRemaining
+                elapsedTotal += max(0, min(currentDuration - secondsRemaining, session.interval?.durationSeconds ?? 0))
                 break
             }
         }
@@ -240,6 +312,7 @@ final class IntervalTimerManager {
         let sorted = (listSession.intervals ?? []).sorted { $0.interval?.orderIndex ?? 0 < $1.interval?.orderIndex ?? 0 }
         intervalSessions = sorted
         currentIntervalIndex = 0
+        currentExtraSeconds = 0
         phase = .idle
         
         // Reset all completion states
@@ -386,6 +459,7 @@ final class IntervalTimerManager {
     }
 
     private func beginStep(at start: Date) {
+        currentExtraSeconds = 0
         let seconds = currentInterval?.durationSeconds ?? 0
         secondsRemaining = seconds
         deadline = currentIsCounter ? nil : start.addingTimeInterval(TimeInterval(seconds))
@@ -441,8 +515,8 @@ final class IntervalTimerManager {
             transitionSecondsRemaining = left
         } else if phase == .playing {
             secondsRemaining = left
-            if let current = currentIntervalSession, let interval = current.interval {
-                current.elapsedSeconds = max(0, interval.durationSeconds - left)
+            if let current = currentIntervalSession, current.interval != nil {
+                current.elapsedSeconds = max(0, currentDuration - left)
             }
         }
     }
@@ -451,7 +525,7 @@ final class IntervalTimerManager {
         guard let current = currentIntervalSession else { return }
         
         current.isCompleted = true
-        if !(current.interval?.isCounter ?? false) { current.elapsedSeconds = current.interval?.durationSeconds ?? 0 }
+        if !(current.interval?.isCounter ?? false) { current.elapsedSeconds = currentDuration }
         onIntervalComplete?(current)
         
         // End of a step: a clear double tap, distinct from the start buzz.
@@ -461,6 +535,7 @@ final class IntervalTimerManager {
     }
     
     private func advanceToNextInterval(at start: Date? = nil, haptic: Bool = true) {
+        currentExtraSeconds = 0
         let nextIndex = currentIntervalIndex + 1
         
         if nextIndex >= intervalSessions.count {
@@ -485,6 +560,7 @@ final class IntervalTimerManager {
             return
         }
         transitionSecondsRemaining = transitionDuration
+        currentTransitionLength = transitionDuration
         deadline = (start ?? now()).addingTimeInterval(TimeInterval(transitionDuration))
         phase = .transition
         onPhaseChange?(.transition)
@@ -519,6 +595,8 @@ final class IntervalTimerManager {
         var savedAt: Date
         /// The session's timed total when this was saved, to tell how much it ran since.
         var sessionElapsed: TimeInterval
+        /// ±15 s on the step it was on (absent in older saves).
+        var extra: Int?
     }
 
     func saved(sessionID: UUID, sessionElapsed: TimeInterval) -> Saved? {
@@ -532,7 +610,8 @@ final class IntervalTimerManager {
         }
         return Saved(sessionID: sessionID, phase: saved, index: currentIntervalIndex, deadline: deadline,
                      secondsRemaining: secondsRemaining, done: intervalSessions.map(\.isCompleted),
-                     counts: intervalSessions.map(\.elapsedSeconds), savedAt: now(), sessionElapsed: sessionElapsed)
+                     counts: intervalSessions.map(\.elapsedSeconds), savedAt: now(), sessionElapsed: sessionElapsed,
+                     extra: currentExtraSeconds)
     }
 
     /// Puts the routine back where it was, moved on by however long the session has run
@@ -548,6 +627,7 @@ final class IntervalTimerManager {
             session.elapsedSeconds = saved.counts[i]
         }
         currentIntervalIndex = saved.index
+        currentExtraSeconds = saved.extra ?? 0
         secondsRemaining = saved.secondsRemaining
         deadline = nil
         let time = now()
@@ -629,13 +709,14 @@ final class IntervalTimerManager {
         if phase == .transition, let deadline {
             var pause = current
             pause.isBreak = true
-            pause.duration = TimeInterval(transitionDuration)
+            pause.duration = TimeInterval(currentTransitionLength)
             pause.remaining = TimeInterval(transitionSecondsRemaining)
-            pause.startsAt = deadline.addingTimeInterval(-TimeInterval(transitionDuration))
+            pause.startsAt = deadline.addingTimeInterval(-TimeInterval(currentTransitionLength))
             pause.endsAt = deadline
             return (pause, step(at: currentIntervalIndex, startingAt: deadline))
         }
         var running = current
+        if running.isCounter == false { running.duration = TimeInterval(currentDuration) }
         running.remaining = TimeInterval(secondsRemaining)
         if let deadline {
             running.startsAt = deadline.addingTimeInterval(-running.duration)
