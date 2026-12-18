@@ -516,6 +516,8 @@ private struct IntervalSetlist: View {
     /// The set just finished, shown for a moment before the count starts again from 0.
     @State private var finishedSet: Int?
     @State private var finishedSetTask: Task<Void, Never>?
+    /// Counts each "Get ready" that turns into its step, to pulse the card once.
+    @State private var starts = 0
 
     private struct SetKey: Equatable { var step: Int; var set: Int? }
 
@@ -533,11 +535,17 @@ private struct IntervalSetlist: View {
                 // open while the last folds shut.
                 .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.45, dampingFraction: 0.82),
                            value: timer.currentIntervalIndex)
+                // Get ready → go: same step, new phase, so it needs its own trigger.
+                .animation(reduceMotion ? .easeInOut(duration: 0.2) : .spring(response: 0.4, dampingFraction: 0.75),
+                           value: timer.phase == .transition)
             }
             .scrollIndicators(.hidden)
             .onAppear { proxy.scrollTo(timer.currentIntervalIndex, anchor: .center) }
             .onChange(of: timer.currentIntervalIndex) { _, i in
                 withAnimation(.spring(response: 0.5, dampingFraction: 0.85)) { proxy.scrollTo(i, anchor: .center) }
+            }
+            .onChange(of: timer.phase) { old, new in
+                if old == .transition && new == .playing { starts += 1 }
             }
             .onChange(of: SetKey(step: timer.currentIntervalIndex, set: timer.currentSet?.number)) { old, new in
                 // Moved on to the next set of the same step: say so, briefly.
@@ -620,14 +628,17 @@ private struct IntervalSetlist: View {
                     if ready {
                         GlowPaceBar(fraction: timer.transitionProgress, fill: theme.ink.opacity(0.45), animated: true)
                             .id("ready-\(index)")
+                            .transition(.opacity)
                     } else if let set = timer.currentSet, let reps = timer.currentRepsTotal, reps > 0 {
                         SetBar(sets: set.of, current: set.number,
                                fraction: Double(timer.currentRepsDone) / Double(reps), fill: theme.ink)
                             .id("bar-\(index)")
+                            .transition(.opacity)
                     } else {
                         GlowPaceBar(fraction: timer.currentIntervalProgress, fill: theme.ink, animated: true)
                             // A fresh bar per step, so it starts empty instead of sweeping back.
                             .id("bar-\(index)")
+                            .transition(.opacity)
                     }
                     HStack {
                         Text("\(index + 1) of \(timer.totalIntervals)")
@@ -639,14 +650,27 @@ private struct IntervalSetlist: View {
                     }
                     .font(Glow.body(12.5, weight: .bold))
                     .opacity(0.75)
-                    if ready { readyButtons }
-                    else if timer.currentIsCounter { countButtons }
-                    else { timedButtons(isRest: item.interval?.kind == .breakTime) }
+                    Group {
+                        if ready { readyButtons }
+                        else if timer.currentIsCounter { countButtons }
+                        else { timedButtons(isRest: item.interval?.kind == .breakTime) }
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.96)))
                 }
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .opacity(item.isCompleted && !isCurrent ? 0.5 : 1)
+        .keyframeAnimator(initialValue: 1.0, trigger: starts) { view, scale in
+            view.scaleEffect(scale)
+        } keyframes: { _ in
+            if reduceMotion || !isCurrent {
+                LinearKeyframe(1.0, duration: 0.01)
+            } else {
+                SpringKeyframe(1.03, duration: 0.16, spring: .snappy)
+                SpringKeyframe(1.0, duration: 0.35, spring: .bouncy)
+            }
+        }
         .padding(.horizontal, isCurrent ? 16 : 14)
         .padding(.vertical, isCurrent ? 16 : 12)
         .frame(maxWidth: .infinity, alignment: .leading)
