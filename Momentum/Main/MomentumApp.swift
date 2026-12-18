@@ -36,6 +36,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
         // Register background refresh task
         registerBackgroundTasks()
 
+        // Listens for arriving at saved places, including when that's what launched the app.
+        PlaceMonitor.shared.start()
+
         // Everything below isn't needed for the first frame, so it runs right after
         // launch returns instead of blocking it.
         DispatchQueue.main.async { [self] in
@@ -158,7 +161,7 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     // Handle notification taps
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
-        if FinishByAlerts.handle(response) { return completionHandler() }
+        if FinishByAlerts.handle(response) || PlaceArrival.handle(response) { return completionHandler() }
         // v2: launch source for recap rules + notification ledger (no-op when v2 is off)
         UserDefaults.v2.set(response.actionIdentifier == UNNotificationDefaultActionIdentifier
                             ? LaunchSource.notificationBody.rawValue

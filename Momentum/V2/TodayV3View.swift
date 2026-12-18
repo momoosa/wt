@@ -605,7 +605,11 @@ private struct HeroCard: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    ForEach(session.v2ReasonChips.prefix(2), id: \.self) {
+                    let learned = session.goal.flatMap { LearnedPatterns.shared.reason(for: $0) }
+                    if let learned {
+                        GlowChip(text: learned, systemImage: "clock.arrow.circlepath", foreground: theme.ink, background: .white.opacity(0.35))
+                    }
+                    ForEach(session.v2ReasonChips.prefix(learned == nil ? 2 : 1), id: \.self) {
                         GlowChip(text: $0, foreground: theme.ink, background: .white.opacity(0.35))
                     }
                 }

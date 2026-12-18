@@ -32,7 +32,7 @@ enum V2Ranking {
         let wind = WindDownManager.shared
         return MomentContext(
             now: now,
-            place: nil, // filled by region monitoring once added; place conditions stay false until then
+            place: PlaceStore.shared.current,
             weather: weatherCondition.map(momentWeather),
             weatherTags: weatherCondition == nil ? nil : WeatherManager.shared.currentMomentTags,
             freeMinutesNow: dayStrip.hasCalendarAccess ? freeNow : nil,
@@ -96,6 +96,8 @@ enum V2Ranking {
             var v = MomentEvaluator.strength(goalID: goal.id, theme: goal.glowTheme.momentTheme, moments: moments, context: context)
             if resting && wind.settings.screenFreeGoalIDs.contains(goal.id) { v += 2 }
             if drained, let len = s.plannedDuration, len <= 15 { v += 0.3 }
+            // Habits: the time it's usually started, the place it usually happens.
+            v += LearnedPatterns.shared.boost(for: goal, context: context)
             let status = statuses[s.id] ?? goal.cardStatus(now: context.now)
             // README §18.6: focus goals get a strong boost; ticking-over goals compete
             // on moment strength alone.

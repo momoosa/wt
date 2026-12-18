@@ -185,6 +185,10 @@ extension ContentView {
         // Starting a goal that was skipped or set aside brings it back.
         if session.status == .skipped { viewModel.sessionViewModel.resumeSession(session) }
         if let goalID = session.goal?.id { LaterStore.shared.set(nil, for: goalID) }
+        // Starting (not stopping) teaches Momentum where this goal happens.
+        if timerManager?.activeSession?.id != session.id, let goalID = session.goal?.id {
+            PlaceStore.shared.recordStart(goalID: goalID)
+        }
         // Tick goals log with ✓ — no timer, no Now playing (README §17.5).
         if let goal = session.goal, goal.isTickGoal {
             NudgeLedger.shared.resolve(goalID: goal.id, outcome: .started)
@@ -327,6 +331,7 @@ extension ContentView {
     func v2BecameActive() {
         guard useV2Design else { return }
         v2ScheduleOverview()
+        PlaceMonitor.shared.refresh()
         FinishByStore.shared.sync(sessions: Array(sessions))
         FinishByStore.shared.timerChanged()
         BountyStore.shared.closeWhenOver()

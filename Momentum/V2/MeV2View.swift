@@ -52,6 +52,11 @@ struct MeV2View: View {
                 VStack(spacing: 0) {
                     link("Notifications", "bell.badge", V2Settings.budget.displayName) { NotificationSettingsV2View(goals: goals) }
                     Divider().padding(.leading, 56)
+                    link("Places", "mappin.and.ellipse",
+                         PlaceStore.shared.places.isEmpty ? "Not set" : PlaceStore.kinds.filter { PlaceStore.shared.places[$0] != nil }.map(\.displayName).joined(separator: ", ")) {
+                        PlacesView()
+                    }
+                    Divider().padding(.leading, 56)
                     link("Paired apps", "key.fill",
                          paired.pairedThemes.isEmpty ? "Off" : paired.pairedThemes.map(\.displayName).joined(separator: ", ")) {
                         PairedAppsView()

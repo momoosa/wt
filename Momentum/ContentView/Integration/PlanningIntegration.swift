@@ -249,21 +249,8 @@ extension ContentView {
     
     /// Analyze historical sessions to find usage patterns for a goal
     func analyzeUsagePattern(for goal: Goal, session: GoalSession, currentHour: Int) -> Bool {
-        // Get historical sessions for this specific GoalSession
-        let historicalSessions = session.historicalSessions
-        
-        // Filter to sessions in the past 2 weeks
-        let twoWeeksAgo = Calendar.current.date(byAdding: .day, value: -14, to: Date()) ?? Date()
-        let recentSessions = historicalSessions.filter { $0.startDate >= twoWeeksAgo }
-        
-        // Count how many times this goal was worked on in the current hour (+/- 1 hour window)
-        let sessionsInTimeWindow = recentSessions.filter { histSession in
-            let sessionHour = Calendar.current.component(.hour, from: histSession.startDate)
-            return abs(sessionHour - currentHour) <= 1
-        }
-        
-        // If this goal has been worked on 3+ times in this time window over the past 2 weeks, consider it a pattern
-        return sessionsInTimeWindow.count >= 3
+        // The goal's whole history, not just today's entries.
+        (LearnedPatterns.shared.usualTime(for: goal)?.closeness(at: .now) ?? 0) > 0
     }
     
     /// Calculate recommendation reasons for a session

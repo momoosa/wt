@@ -9,7 +9,9 @@
 	<key>NSRemindersFullAccessUsageDescription</key>
 	<string>Momentum can turn your reminders into goals, and keep a goal's checklist in sync with a Reminders list you choose.</string>
 	<key>NSLocationWhenInUseUsageDescription</key>
-	<string>Momentum uses your location to suggest goals based on current weather conditions.</string>
+	<string>Momentum uses your location for the weather, and to know when you're at a place you've saved, like home or the gym.</string>
+	<key>NSLocationAlwaysAndWhenInUseUsageDescription</key>
+	<string>Momentum notices when you arrive at a place you've saved, like home or the gym, so it can suggest the goals you do there. Your location stays on your phone.</string>
 	<key>NSCalendarsFullAccessUsageDescription</key>
 	<string>Momentum reads your calendar to suggest goals when you have free time.</string>
 	<key>NSCalendarsUsageDescription</key>
