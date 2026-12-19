@@ -37,6 +37,7 @@ struct TodayV3View: View {
     @State private var momentStore = MomentStore.shared
     @State private var laterStore = LaterStore.shared
     @State private var finishBy = FinishByStore.shared
+    @State private var scrollState = TodayScrollState()
     @Environment(\.scenePhase) private var scenePhase
     /// Where each section starts, in content coordinates.
     @State private var sectionY: [TodaySection: CGFloat] = [:]
@@ -66,6 +67,12 @@ struct TodayV3View: View {
 
                     if let next = snap.nextUp {
                         NothingFitsCard(title: next.title, reason: next.reason)
+                    }
+
+                    // Everything planned for today is done.
+                    if snap.isDayDone {
+                        DayDoneCard(stats: DayDoneStats(done: snap.done, all: sessions, now: now))
+                            .transition(.scale(scale: 0.96).combined(with: .opacity))
                     }
 
                     if let hero = snap.ranked.first {
@@ -172,7 +179,7 @@ struct TodayV3View: View {
                             .multilineTextAlignment(.center)
                             .frame(maxWidth: .infinity)
                             .padding(.top, 8)
-                    } else if snap.skipped.isEmpty {
+                    } else if snap.skipped.isEmpty && !snap.isDayDone {
                         Text("Nothing else fits right now. Momentum stays quiet until a moment does.")
                             .font(Glow.body(12.5))
                             .foregroundStyle(Glow.inkSoft)
@@ -192,10 +199,15 @@ struct TodayV3View: View {
                 .animation(.spring(response: 0.45, dampingFraction: 0.86), value: snap.openIDs)
             }
             .sectionPills(sections, positions: sectionY, proxy: proxy)
+            .onScrollPhaseChange { _, phase in
+                if scrollState.isScrolling != phase.isScrolling { scrollState.isScrolling = phase.isScrolling }
+            }
+            .environment(scrollState)
             .background(alignment: .top) { SkyBackground(now: now) }
             .background(Glow.paper.ignoresSafeArea())
-            .navigationTitle(snap.activeMomentName ?? Self.dayPart(now))
-            .navigationSubtitle([placeText, weatherText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
+            // The time of day, always; the moment that's on goes underneath with place and weather.
+            .navigationTitle(Self.dayPart(now))
+            .navigationSubtitle([snap.activeMomentName, placeText, weatherText].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · "))
             // Minute by minute, and as soon as something changes: finished, run out or still on.
             .onChange(of: PromiseWatch(promise: finishBy.current, now: now, openIDs: snap.openIDs,
                                        running: isPaused ? nil : activeSessionID), initial: true) {
@@ -335,6 +347,8 @@ private struct TodaySnapshot {
     var resting = 0
     /// Skipped for today; back tomorrow.
     var skipped: [GoalSession] = []
+    /// Nothing left to do or waiting, and at least one thing done.
+    var isDayDone: Bool { ranked.isEmpty && waiting.isEmpty && !done.isEmpty }
 
     init(sessions: [GoalSession], now: Date, dayStrip: DayStripModel,
          weatherCondition: WeatherCondition?, moments: [Moment], later: LaterStore, runningGoalID: UUID?,
@@ -362,7 +376,9 @@ private struct TodaySnapshot {
                 status[session.id] = s
                 if let next = eval?.nextCounterPrompt { nextPrompt[session.id] = next }
             }
-            let isDone = session.markedComplete || (eval?.doneToday ?? session.hasMetDailyTarget)
+            // The running goal stays where it is until it's stopped, even once today's amount is reached.
+            let isRunning = runningGoalID != nil && session.goal?.id == runningGoalID
+            let isDone = session.markedComplete || (!isRunning && (eval?.doneToday ?? session.hasMetDailyTarget))
             if isDone {
                 done.append(session)
                 status[session.id]?.next = session.goal?.nextPlan(now: now)
@@ -490,6 +506,13 @@ private struct SkyBackground: View {
 
 // MARK: - Cards
 
+/// Whether Today is being scrolled. Its own object, so only the views that read it
+/// (the glint) redraw when a scroll starts or stops, not the whole list.
+@Observable
+final class TodayScrollState {
+    var isScrolling = false
+}
+
 /// The top pick's number: light sweeps across it and a few sparkles twinkle, then it
 /// rests for a while. Still, with one sparkle, when Reduce Motion is on.
 private struct GlisteningNumber: View {
@@ -497,6 +520,9 @@ private struct GlisteningNumber: View {
     let ink: Color
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(TodayScrollState.self) private var scroll
+    /// Each glint is one short run of the animation; between them nothing is drawn.
+    @State private var glints = 0
 
     private struct Glint {
         var sweep: CGFloat = -1
@@ -509,25 +535,32 @@ private struct GlisteningNumber: View {
         if reduceMotion {
             number(Glint(first: 1))
         } else {
-            KeyframeAnimator(initialValue: Glint(), repeating: true) { number($0) } keyframes: { _ in
+            KeyframeAnimator(initialValue: Glint(), trigger: glints) { number($0) } keyframes: { _ in
                 KeyframeTrack(\.sweep) {
-                    LinearKeyframe(-1, duration: 0.6)
+                    LinearKeyframe(-1, duration: 0.01)
                     CubicKeyframe(1, duration: 0.9)
-                    LinearKeyframe(1, duration: 2.7)
                 }
-                KeyframeTrack(\.first) { twinkle(after: 0.9, rest: 2.5) }
-                KeyframeTrack(\.second) { twinkle(after: 1.2, rest: 2.2) }
-                KeyframeTrack(\.third) { twinkle(after: 1.55, rest: 1.85) }
+                KeyframeTrack(\.first) { twinkle(after: 0.3) }
+                KeyframeTrack(\.second) { twinkle(after: 0.6) }
+                KeyframeTrack(\.third) { twinkle(after: 0.95) }
+            }
+            // Every few seconds, and never mid-scroll (each glint redraws every frame).
+            .task(id: scroll.isScrolling) {
+                guard !scroll.isScrolling else { return }
+                while !Task.isCancelled {
+                    try? await Task.sleep(for: .seconds(4.2))
+                    guard !Task.isCancelled else { return }
+                    glints += 1
+                }
             }
         }
     }
 
     @KeyframeTrackContentBuilder<CGFloat>
-    private func twinkle(after delay: Double, rest: Double) -> some KeyframeTrackContent<CGFloat> {
+    private func twinkle(after delay: Double) -> some KeyframeTrackContent<CGFloat> {
         LinearKeyframe(0, duration: delay)
         CubicKeyframe(1, duration: 0.3)
         CubicKeyframe(0, duration: 0.5)
-        LinearKeyframe(0, duration: rest)
     }
 
     private func number(_ glint: Glint) -> some View {
@@ -661,7 +694,6 @@ private struct HeroCard: View {
         }
         .padding(18)
         .frame(maxWidth: .infinity, minHeight: 204, alignment: .topLeading)
-        .background(theme.gradient, in: RoundedRectangle(cornerRadius: 24, style: .continuous))
         .overlay(alignment: .topTrailing) {
             Image(systemName: session.goal?.glowSymbol ?? theme.symbol)
                 .font(.system(size: 110, weight: .bold))
@@ -671,7 +703,13 @@ private struct HeroCard: View {
                 .allowsHitTesting(false)
         }
         .clipShape(RoundedRectangle(cornerRadius: 24, style: .continuous))
-        .shadow(color: Glow.heroShadow, radius: 15, y: 14)
+        // The shadow is cast by the plain shape, not the whole card: no off-screen pass
+        // to work out its outline on every frame of a scroll.
+        .background {
+            RoundedRectangle(cornerRadius: 24, style: .continuous)
+                .fill(theme.gradient)
+                .shadow(color: Glow.heroShadow, radius: 15, y: 14)
+        }
         .contentShape(Rectangle())
         .accessibilityElement(children: .contain)
     }
@@ -752,8 +790,11 @@ private struct CompactCard: View {
         }
         .padding(14)
         .frame(maxWidth: .infinity, minHeight: 168, alignment: .topLeading)
-        .background(theme.gradient, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
-        .shadow(color: Glow.cardShadow, radius: 3, y: 1)
+        .background {
+            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                .fill(theme.gradient)
+                .shadow(color: Glow.cardShadow, radius: 3, y: 1)
+        }
         .contentShape(Rectangle())
     }
 }

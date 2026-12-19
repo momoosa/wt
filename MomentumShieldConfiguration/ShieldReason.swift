@@ -26,6 +26,13 @@ enum ShieldReason {
             if let web, s.webDomainTokens.contains(web) { return true }
             return false
         }
+        // Wind down's own lock is on (at night): that's the reason, even for a paired app,
+        // since starting a session won't open it until morning.
+        if shields(ManagedSettingsStore(named: .init(rawValue: "momentum.winddown")), app: app, category: category, web: web),
+           let data = defaults?.data(forKey: "v2.windDown"),
+           let wind = try? JSONDecoder().decode(StoredWindDown.self, from: data) {
+            return .windDown(wakeMinute: wind.wakeMinute ?? 7 * 60)
+        }
         if let pairings = defaults?.dictionary(forKey: "v2.pairings") as? [String: Data] {
             for theme in themeOrder {
                 guard let data = pairings[theme],
@@ -39,6 +46,15 @@ enum ShieldReason {
             return .windDown(wakeMinute: wind.wakeMinute ?? 7 * 60)
         }
         return .other
+    }
+
+    private static func shields(_ store: ManagedSettingsStore, app: ApplicationToken?,
+                                category: ActivityCategoryToken?, web: WebDomainToken?) -> Bool {
+        if let app, store.shield.applications?.contains(app) == true { return true }
+        if let web, store.shield.webDomains?.contains(web) == true { return true }
+        if let category, case .specific(let categories, _)? = store.shield.applicationCategories,
+           categories.contains(category) { return true }
+        return false
     }
 
     private struct StoredWindDown: Decodable {

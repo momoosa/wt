@@ -21,6 +21,7 @@ struct SettingsView: View {
     @AppStorage("showWeatherTile") private var showWeatherTile: Bool = true
     @AppStorage("showCalendarTile") private var showCalendarTile: Bool = true
     @AppStorage("useV2Design") private var useV2Design: Bool = true
+    @AppStorage(NowPlayingPalette.darkKey) private var darkNowPlaying: Bool = true
     @State private var showingRemindersImport = false
     
     @State private var showingWeeklyRecap = false
@@ -37,6 +38,16 @@ struct SettingsView: View {
                             Text("Turn off to go back to the classic look")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
+                        }
+                    }
+                    if useV2Design {
+                        Toggle(isOn: $darkNowPlaying) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text("Dark Now Playing")
+                                Text("In Dark Mode, the timer screen goes dark with your goal's colour on the ring and buttons. Turn off to keep the full-colour background.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
                     }
                 } header: {

@@ -142,11 +142,17 @@ final class PatternSuggestionStore {
         var seen = Set<UUID>()
         for goal in sessions.compactMap(\.goal) where seen.insert(goal.id).inserted && goal.status != .archived {
             let all = PatternSuggestion.find(goalID: goal.id, title: goal.title, theme: goal.glowTheme.momentTheme,
-                                             usual: LearnedPatterns.shared.usualTime(for: goal, now: now),
+                                             usual: Self.hasSetTime(goal) ? nil : LearnedPatterns.shared.usualTime(for: goal, now: now),
                                              places: PlaceStore.shared.startPlaces(for: goal.id), moments: moments, now: now)
             if let s = all.first(where: { (hiddenUntil[$0.id] ?? .distantPast) <= now }) { return s }
         }
         return nil
+    }
+
+    /// "Up at 07:00" already has its time: a moment around it would add nothing.
+    private static func hasSetTime(_ goal: Goal) -> Bool {
+        if case .fixedTime = goal.rhythmSettings?.target { return true }
+        return false
     }
 
     /// Adds the goal to the moment, or makes the moment.

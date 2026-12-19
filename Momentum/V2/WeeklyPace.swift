@@ -62,9 +62,9 @@ extension Goal {
 
         let unit = targetUnit
         let done = thisWeek.reduce(0.0) { sum, session in
-            sum + (unit.isTimeBased ? session.elapsedTime : session.currentValue)
+            sum + (unit.isTimeBased ? session.v2Elapsed(now: now) : session.currentValue)
         }
-        let started = thisWeek.filter { $0.elapsedTime > 0 || $0.currentValue > 0 || $0.markedComplete }.count
+        let started = thisWeek.filter { $0.v2Elapsed(now: now) > 0 || $0.currentValue > 0 || $0.markedComplete }.count
         let elapsed = min(max(now.timeIntervalSince(week.start) / week.duration, 0), 1)
 
         return WeeklyPace(
@@ -92,7 +92,7 @@ extension GoalSession {
     var v2LengthText: String? {
         if let planned = plannedDuration, planned > 0 { return "\(planned)m" }
         guard targetUnit.isTimeBased, unifiedTargetValue > 0 else { return nil }
-        let remaining = max(unifiedTargetValue - elapsedTime, 0)
+        let remaining = max(unifiedTargetValue - v2Elapsed(now: .now), 0)
         return "\(max(Int((remaining / 60).rounded()), 1))m"
     }
 

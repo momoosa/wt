@@ -69,12 +69,12 @@ final class LearnedPatterns {
     static let shared = LearnedPatterns()
     private var cache: [UUID: (key: String, value: UsualTime?)] = [:]
 
-    /// Worked out once a day per goal, and again when its history grows.
+    /// Worked out once a day per goal. Only days before today count, so nothing logged
+    /// today can change it, and Today can ask on every redraw without reading history.
     func usualTime(for goal: Goal, now: Date = .now) -> UsualTime? {
-        let sessions = goal.goalSessions ?? []
-        let key = now.yearMonthDayID(with: .current) + "-\(sessions.count)"
+        let key = now.yearMonthDayID(with: .current)
         if let hit = cache[goal.id], hit.key == key { return hit.value }
-        let starts = sessions.flatMap { $0.historicalSessions.map(\.startDate) }
+        let starts = (goal.goalSessions ?? []).flatMap { $0.historicalSessions.map(\.startDate) }
         let value = UsualTime.learn(from: starts, now: now)
         cache[goal.id] = (key, value)
         return value

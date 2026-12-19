@@ -59,10 +59,11 @@ extension ContentView {
         // Moves the start, saves it, and reschedules the "done" notification
         timerManager.adjustStartTime(by: adjustment)
         
-        let minutes = Int(abs(adjustment) / 60)
-        let direction = adjustment > 0 ? "earlier" : "later"
+        // A negative adjustment moves the start earlier, adding time.
+        let minutes = Int((abs(adjustment) / 60).rounded())
+        let direction = adjustment < 0 ? "earlier" : "later"
         navigation.toastConfig = ToastConfig(
-            message: "Adjusted start time: \(minutes)m \(direction)",
+            message: "Started \(minutes) min \(direction)",
             showUndo: false
         )
         

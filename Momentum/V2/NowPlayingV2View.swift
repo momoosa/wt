@@ -16,6 +16,46 @@ import SwiftUI
 import SwiftData
 import MomentumKit
 
+/// Now Playing's colours. Dark (when the phone is in Dark Mode): a near-black screen, with
+/// the goal's gradient filling the ring, the timer and the main buttons. Colourful (Light
+/// Mode, or with Settings → Design → Dark Now Playing off): the goal's gradient behind
+/// everything, with its ink on top.
+struct NowPlayingPalette {
+    static let darkKey = "darkNowPlaying"
+
+    let theme: GlowTheme
+    let dark: Bool
+
+    /// Text and icons.
+    var text: Color { dark ? .white : theme.ink }
+    /// Fills for what matters most: the ring, the timer, the main buttons, the current bar.
+    var accent: AnyShapeStyle { dark ? AnyShapeStyle(theme.gradient) : AnyShapeStyle(theme.ink) }
+    /// The ring's fill: the gradient goes round it.
+    var ring: AnyShapeStyle {
+        dark ? AnyShapeStyle(AngularGradient(colors: theme.stops + [theme.stops[0]], center: .center))
+             : AnyShapeStyle(theme.ink)
+    }
+    /// Text and icons on an accent fill.
+    var onAccent: Color { dark ? theme.ink : .white }
+    /// Pills, round buttons and rows; `amount` is the colourful look's white opacity.
+    func surface(_ amount: Double) -> Color { dark ? .white.opacity(amount * 0.26) : .white.opacity(amount) }
+    /// Small round buttons on a card.
+    var soft: Color { dark ? .white.opacity(0.1) : theme.ink.opacity(0.1) }
+    var track: Color { dark ? .white.opacity(0.12) : .white.opacity(0.35) }
+
+    @ViewBuilder var background: some View {
+        if dark {
+            ZStack {
+                Color(glowHex: 0x0C0C10)
+                // A soft glow of the goal's colour from the top, so it still feels like this goal.
+                RadialGradient(colors: [theme.stops[1].opacity(0.28), .clear], center: .top, startRadius: 0, endRadius: 520)
+            }
+        } else {
+            theme.gradient
+        }
+    }
+}
+
 struct NowPlayingV2View: View {
     let session: GoalSession
     let activeSessionDetails: ActiveSessionDetails
@@ -26,11 +66,19 @@ struct NowPlayingV2View: View {
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @AppStorage(NowPlayingPalette.darkKey) private var darkNowPlayingEnabled = true
+    @Environment(\.colorScheme) private var colorScheme
+    /// Follows the phone: dark only in Dark Mode, and only if the setting is on.
+    private var darkNowPlaying: Bool { darkNowPlayingEnabled && colorScheme == .dark }
+    private var palette: NowPlayingPalette { NowPlayingPalette(theme: theme, dark: darkNowPlaying) }
     /// The user's explicit ring/list choice; nil means use the default.
     @State private var listOverride: Bool?
     /// Swipe down to minimise.
     @State private var dragOffset: CGFloat = 0
     @State private var showChecklist = false
+    /// When this run started (now minus the time it's added), for the start-time pill.
+    @State private var runStart: Date?
+    @State private var editingStart = false
     /// The screen's safe area; wider than tall means the side-by-side layout.
     @State private var size: CGSize = .zero
     private var isWide: Bool { size.width > size.height && size.width > 500 }
@@ -67,7 +115,7 @@ struct NowPlayingV2View: View {
         TimelineView(.periodic(from: .now, by: 1)) { context in
             let elapsed = elapsedTime(at: context.date)
             ZStack {
-                theme.gradient.ignoresSafeArea()
+                palette.background.ignoresSafeArea()
 
                 if isWide {
                     wideLayout(elapsed: elapsed)
@@ -76,7 +124,7 @@ struct NowPlayingV2View: View {
                     topBar
                     if showList && hasIntervals {
                         compactHeader(elapsed: elapsed)
-                        IntervalSetlist(timer: intervalTimer, theme: theme)
+                        IntervalSetlist(timer: intervalTimer, theme: theme, palette: palette)
                             .transition(.move(edge: .bottom).combined(with: .opacity))
                     } else {
                         titleBlock
@@ -91,9 +139,12 @@ struct NowPlayingV2View: View {
                                 .font(Glow.body(14, weight: .bold))
                                 .monospacedDigit()
                                 .tickingNumbers(intervalTimer.currentIsCounter ? intervalTimer.currentRepsDone : intervalTimer.secondsRemaining)
-                                .foregroundStyle(theme.ink.opacity(0.8))
+                                .foregroundStyle(palette.text.opacity(0.8))
                                 .padding(.bottom, 12)
                         }
+                    }
+                    if onAdjustStartTime != nil {
+                        startPill.padding(.bottom, 10)
                     }
                     if let pair = pairings.first {
                         pairPill(pair).padding(.bottom, 10)
@@ -114,7 +165,7 @@ struct NowPlayingV2View: View {
         }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
-        .foregroundStyle(theme.ink)
+        .foregroundStyle(palette.text)
         // Rounded while dragged; the mask ignores the safe area so the gradient stays full-bleed.
         .mask { RoundedRectangle(cornerRadius: dragOffset > 0 ? 38 : 0, style: .continuous).ignoresSafeArea() }
         .offset(y: dragOffset)
@@ -177,7 +228,7 @@ struct NowPlayingV2View: View {
                     }
                     .frame(width: size.width * 0.42)
                     VStack(spacing: 10) {
-                        IntervalSetlist(timer: intervalTimer, theme: theme)
+                        IntervalSetlist(timer: intervalTimer, theme: theme, palette: palette)
                         pills
                     }
                     .frame(maxWidth: .infinity)
@@ -211,8 +262,9 @@ struct NowPlayingV2View: View {
     @ViewBuilder private var pills: some View {
         let hasChecklist = !(session.goal?.checklistItems ?? []).isEmpty
         let unlocks = session.goal?.screenTimeBlockingEnabled == true
-        if hasChecklist || unlocks || !pairings.isEmpty {
+        if hasChecklist || unlocks || !pairings.isEmpty || onAdjustStartTime != nil {
             FlowLayoutV2(spacing: 8) {
+                if onAdjustStartTime != nil { startPill }
                 if hasChecklist { checklistPill }
                 if let pair = pairings.first { pairPill(pair) }
                 if unlocks { unlockPill }
@@ -221,6 +273,41 @@ struct NowPlayingV2View: View {
     }
 
     // MARK: Pieces
+
+    /// "Started 07:12" — tap to say it started earlier (or later).
+    private var startPill: some View {
+        Button {
+            refreshRunStart()
+            editingStart = true
+        } label: {
+            HStack(spacing: 6) {
+                Image(systemName: "clock.arrow.circlepath").font(.system(size: 12, weight: .bold))
+                Text(runStart.map { "Started \($0.formatted(date: .omitted, time: .shortened))" } ?? "Change start time")
+                    .font(Glow.body(12.5, weight: .heavy))
+                    .monospacedDigit()
+            }
+            .padding(.horizontal, 12).padding(.vertical, 7)
+            .background(palette.surface(0.45), in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityHint("Change when this session started")
+        .onAppear { refreshRunStart() }
+        .onChange(of: activeSessionDetails.isPaused) { refreshRunStart() }
+        .sheet(isPresented: $editingStart) {
+            if let runStart {
+                StartTimeSheet(started: runStart, earliest: Calendar.current.startOfDay(for: .now)) { newStart in
+                    onAdjustStartTime?(newStart.timeIntervalSince(runStart))
+                    refreshRunStart()
+                }
+            }
+        }
+    }
+
+    /// This run's start: now, less the time it has added on top of what was logged before it.
+    private func refreshRunStart() {
+        let thisRun = max(0, elapsedTime(at: .now) - session.elapsedTime)
+        runStart = Date().addingTimeInterval(-thisRun)
+    }
 
     /// "Checklist · 2 of 5" — opens today's checklist over the timer.
     private var checklistPill: some View {
@@ -234,7 +321,7 @@ struct NowPlayingV2View: View {
                     .font(Glow.body(12.5, weight: .heavy))
             }
             .padding(.horizontal, 12).padding(.vertical, 7)
-            .background(.white.opacity(0.45), in: Capsule())
+            .background(palette.surface(0.45), in: Capsule())
         }
         .buttonStyle(.plain)
         .sheet(isPresented: $showChecklist) {
@@ -256,7 +343,7 @@ struct NowPlayingV2View: View {
         }
         .lineLimit(1)
         .padding(.horizontal, 12).padding(.vertical, 7)
-        .background(.white.opacity(0.45), in: Capsule())
+        .background(palette.surface(0.45), in: Capsule())
         .accessibilityElement(children: .combine)
     }
 
@@ -265,7 +352,7 @@ struct NowPlayingV2View: View {
             Image(systemName: "chevron.down")
                 .font(.system(size: 16, weight: .bold))
                 .frame(width: 40, height: 40)
-                .background(.white.opacity(0.4), in: Circle())
+                .background(palette.surface(0.4), in: Circle())
         }
         .accessibilityLabel("Minimise")
     }
@@ -282,7 +369,7 @@ struct NowPlayingV2View: View {
                     Image(systemName: showList ? "circle.circle" : "list.bullet")
                         .font(.system(size: 15, weight: .bold))
                         .frame(width: 40, height: 40)
-                        .background(.white.opacity(0.4), in: Circle())
+                        .background(palette.surface(0.4), in: Circle())
                 }
                 .accessibilityLabel(showList ? "Show ring" : "Show intervals")
             } else {
@@ -329,16 +416,16 @@ struct NowPlayingV2View: View {
         let progress = target > 0 ? elapsed / target : 0
         let ghost = lastWeekSameDay()
         return ZStack {
-            Circle().stroke(.white.opacity(0.35), lineWidth: lineWidth)
+            Circle().stroke(palette.track, lineWidth: lineWidth)
             if !compact, let ghost, target > 0 {
                 Circle()
                     .trim(from: 0, to: min(ghost / target, 1))
-                    .stroke(theme.ink.opacity(0.18), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                    .stroke(palette.text.opacity(darkNowPlaying ? 0.22 : 0.18), style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                     .rotationEffect(.degrees(-90))
             }
             Circle()
                 .trim(from: 0, to: min(progress, 1))
-                .stroke(theme.ink, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
+                .stroke(palette.ring, style: StrokeStyle(lineWidth: lineWidth, lineCap: .round))
                 .rotationEffect(.degrees(-90))
                 // No implicit animation here: it caught the drag-to-dismiss offset on each
                 // tick and made the fill trail the rest of the screen.
@@ -352,6 +439,7 @@ struct NowPlayingV2View: View {
                 VStack(spacing: size < 220 ? 0 : 4) {
                     Text(Self.clock(elapsed))
                         .font(.system(size: size * 0.2, weight: .heavy))
+                        .foregroundStyle(palette.accent)
                         .monospacedDigit()
                         .lineLimit(1).minimumScaleFactor(0.6)
                         .tickingNumbers(Int(elapsed))
@@ -382,16 +470,16 @@ struct NowPlayingV2View: View {
                 Image(systemName: "stop.fill")
                     .font(.system(size: 20 * scale, weight: .bold))
                     .frame(width: 58 * scale, height: 58 * scale)
-                    .background(.white.opacity(0.45), in: Circle())
+                    .background(palette.surface(0.45), in: Circle())
             }
             .accessibilityLabel("Stop")
 
             Button { onPauseTapped?() } label: {
                 Image(systemName: activeSessionDetails.isPaused ? "play.fill" : "pause.fill")
                     .font(.system(size: 32 * scale, weight: .black))
-                    .foregroundStyle(.white)
+                    .foregroundStyle(palette.onAccent)
                     .frame(width: 90 * scale, height: 90 * scale)
-                    .background(theme.ink, in: Circle())
+                    .background(palette.accent, in: Circle())
             }
             .accessibilityLabel(activeSessionDetails.isPaused ? "Resume" : "Pause")
 
@@ -426,7 +514,7 @@ struct NowPlayingV2View: View {
                     }
                 }
                 .frame(width: 58 * scale, height: 58 * scale)
-                .background(.white.opacity(intervalTimer.currentIsCounter ? 0.75 : 0.45), in: Circle())
+                .background(palette.surface(intervalTimer.currentIsCounter ? 0.75 : 0.45), in: Circle())
                 .contentShape(Circle())
             }
             .contextMenu {
@@ -456,7 +544,7 @@ struct NowPlayingV2View: View {
         .font(Glow.body(12.5, weight: .bold))
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
-        .background(.white.opacity(0.45), in: Capsule())
+        .background(palette.surface(0.45), in: Capsule())
     }
 
     // MARK: Helpers
@@ -506,11 +594,71 @@ struct NowPlayingV2View: View {
     }
 }
 
+// MARK: - Start time
+
+/// "When did you start?" — a time, or a quick "15 min earlier".
+private struct StartTimeSheet: View {
+    let started: Date
+    let earliest: Date
+    var onSave: (Date) -> Void
+
+    @State private var picked: Date
+    @Environment(\.dismiss) private var dismiss
+
+    init(started: Date, earliest: Date, onSave: @escaping (Date) -> Void) {
+        self.started = started
+        self.earliest = min(earliest, started)
+        self.onSave = onSave
+        _picked = State(initialValue: started)
+    }
+
+    private var change: Int { Int((started.timeIntervalSince(picked) / 60).rounded()) }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 18) {
+                DatePicker("Started", selection: $picked, in: earliest...Date.now, displayedComponents: .hourAndMinute)
+                    .datePickerStyle(.wheel)
+                    .labelsHidden()
+                HStack(spacing: 8) {
+                    ForEach([5, 15, 30], id: \.self) { m in
+                        Button("\(m) min earlier") {
+                            picked = max(earliest, started.addingTimeInterval(-Double(m) * 60))
+                        }
+                        .font(Glow.body(13, weight: .heavy))
+                        .padding(.horizontal, 12).padding(.vertical, 8)
+                        .background(Glow.paper2, in: Capsule())
+                    }
+                }
+                .buttonStyle(.plain)
+                Text(change == 0 ? "No change" : change > 0 ? "Adds \(change) min" : "Takes off \(-change) min")
+                    .font(Glow.body(14, weight: .bold))
+                    .foregroundStyle(Glow.inkSoft)
+                    .contentTransition(.numericText(value: Double(change)))
+                    .animation(.snappy, value: change)
+                Spacer(minLength: 0)
+            }
+            .padding(20)
+            .foregroundStyle(Glow.ink)
+            .navigationTitle("When did you start?")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") { onSave(picked); dismiss() }.disabled(change == 0)
+                }
+            }
+        }
+        .presentationDetents([.medium])
+    }
+}
+
 // MARK: - Interval setlist
 
 private struct IntervalSetlist: View {
     let timer: IntervalTimerManager
     let theme: GlowTheme
+    let palette: NowPlayingPalette
     @Namespace private var highlight
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     /// The set just finished, shown for a moment before the count starts again from 0.
@@ -573,15 +721,15 @@ private struct IntervalSetlist: View {
         return VStack(alignment: .leading, spacing: isCurrent ? 8 : 0) {
             if isCurrent {
                 HStack {
-                    GlowSectionLabel(text: ready ? "Get ready" : "Now", color: theme.ink.opacity(0.7))
+                    GlowSectionLabel(text: ready ? "Get ready" : "Now", color: palette.text.opacity(0.7))
                     Spacer()
                     if let set = timer.currentSet {
                         Text("Set \(set.number) of \(set.of)")
                             .font(Glow.body(13, weight: .heavy))
-                            .foregroundStyle(.white)
+                            .foregroundStyle(palette.onAccent)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(theme.ink, in: Capsule())
+                            .background(palette.accent, in: Capsule())
                             .contentTransition(.numericText(value: Double(set.number)))
                             .accessibilityLabel("Set \(set.number) of \(set.of)")
                     }
@@ -626,16 +774,16 @@ private struct IntervalSetlist: View {
             if isCurrent {
                 VStack(alignment: .leading, spacing: 8) {
                     if ready {
-                        GlowPaceBar(fraction: timer.transitionProgress, fill: theme.ink.opacity(0.45), animated: true)
+                        GlowPaceBar(fraction: timer.transitionProgress, track: palette.track, fill: palette.text.opacity(0.45), animated: true)
                             .id("ready-\(index)")
                             .transition(.opacity)
                     } else if let set = timer.currentSet, let reps = timer.currentRepsTotal, reps > 0 {
                         SetBar(sets: set.of, current: set.number,
-                               fraction: Double(timer.currentRepsDone) / Double(reps), fill: theme.ink)
+                               fraction: Double(timer.currentRepsDone) / Double(reps), fill: palette.accent, track: palette.track)
                             .id("bar-\(index)")
                             .transition(.opacity)
                     } else {
-                        GlowPaceBar(fraction: timer.currentIntervalProgress, fill: theme.ink, animated: true)
+                        GlowStyledPaceBar(fraction: timer.currentIntervalProgress, track: palette.track, fill: palette.accent)
                             // A fresh bar per step, so it starts empty instead of sweeping back.
                             .id("bar-\(index)")
                             .transition(.opacity)
@@ -676,11 +824,11 @@ private struct IntervalSetlist: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background {
             ZStack {
-                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(.white.opacity(0.22))
+                RoundedRectangle(cornerRadius: 14, style: .continuous).fill(palette.surface(0.22))
                 if isCurrent {
                     // The highlight is one shape that moves from step to step.
                     RoundedRectangle(cornerRadius: 20, style: .continuous)
-                        .fill(.white.opacity(0.6))
+                        .fill(palette.surface(0.6))
                         .matchedGeometryEffect(id: "current", in: highlight)
                 }
             }
@@ -713,7 +861,7 @@ private struct IntervalSetlist: View {
                 Image(systemName: "minus")
                     .font(.system(size: 17, weight: .heavy))
                     .frame(width: 52, height: 52)
-                    .background(theme.ink.opacity(0.1), in: Circle())
+                    .background(palette.soft, in: Circle())
             }
             .disabled(timer.currentRepsDone == 0)
             .opacity(timer.currentRepsDone == 0 ? 0.35 : 1)
@@ -726,9 +874,9 @@ private struct IntervalSetlist: View {
                     Text(timer.currentRepsTotal == nil ? "Done" : (timer.currentRepsUnit == "sets" ? "1 set" : "1 rep"))
                         .font(Glow.body(17, weight: .heavy))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(theme.ink, in: Capsule())
+                .background(palette.accent, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(CountPressStyle())
@@ -747,7 +895,7 @@ private struct IntervalSetlist: View {
                     .font(Glow.body(14, weight: .heavy))
                     .monospacedDigit()
                     .frame(width: 52, height: 52)
-                    .background(theme.ink.opacity(0.1), in: Circle())
+                    .background(palette.soft, in: Circle())
             }
             .buttonStyle(CountPressStyle())
             .accessibilityLabel("Five more seconds")
@@ -756,9 +904,9 @@ private struct IntervalSetlist: View {
                     Image(systemName: "play.fill").font(.system(size: 15, weight: .black))
                     Text("Start now").font(Glow.body(17, weight: .heavy))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(theme.ink, in: Capsule())
+                .background(palette.accent, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(CountPressStyle())
@@ -782,9 +930,9 @@ private struct IntervalSetlist: View {
                     Text(isRest ? "Skip rest" : "Done early")
                         .font(Glow.body(17, weight: .heavy))
                 }
-                .foregroundStyle(.white)
+                .foregroundStyle(palette.onAccent)
                 .frame(maxWidth: .infinity, minHeight: 52)
-                .background(theme.ink, in: Capsule())
+                .background(palette.accent, in: Capsule())
                 .contentShape(Capsule())
             }
             .buttonStyle(CountPressStyle())
@@ -802,7 +950,7 @@ private struct IntervalSetlist: View {
                 .font(Glow.body(14, weight: .heavy))
                 .monospacedDigit()
                 .frame(width: 52, height: 52)
-                .background(theme.ink.opacity(0.1), in: Circle())
+                .background(palette.soft, in: Circle())
         }
         .buttonStyle(CountPressStyle())
         .accessibilityLabel(label)
@@ -820,14 +968,15 @@ private struct SetBar: View {
     let sets: Int
     let current: Int
     let fraction: Double
-    let fill: Color
+    let fill: AnyShapeStyle
+    var track: Color = .white.opacity(0.35)
 
     var body: some View {
         HStack(spacing: 5) {
             ForEach(1...max(sets, 1), id: \.self) { n in
                 GeometryReader { geo in
                     ZStack(alignment: .leading) {
-                        Capsule().fill(fill.opacity(0.15))
+                        Capsule().fill(track)
                         Capsule().fill(fill)
                             .frame(width: geo.size.width * (n < current ? 1 : n == current ? min(max(fraction, 0), 1) : 0))
                     }
@@ -838,6 +987,26 @@ private struct SetBar: View {
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: fraction)
         .animation(.spring(response: 0.35, dampingFraction: 0.8), value: current)
         .accessibilityHidden(true)
+    }
+}
+
+/// The step's bar, filled with a colour or the goal's gradient, gliding as it ticks.
+private struct GlowStyledPaceBar: View {
+    let fraction: Double
+    let track: Color
+    let fill: AnyShapeStyle
+
+    var body: some View {
+        GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(track)
+                Capsule().fill(fill).frame(width: max(6, geo.size.width * min(max(fraction, 0), 1)))
+                    .animation(.linear(duration: 1), value: fraction)
+            }
+        }
+        .frame(height: 6)
+        .accessibilityElement()
+        .accessibilityValue("\(Int(fraction * 100)) percent")
     }
 }
 

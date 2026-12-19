@@ -28,7 +28,9 @@ import ActivityKit
 @Observable
 public final class SessionTimerManager {
     /// The currently active session being timed
-    public private(set) var activeSession: ActiveSessionDetails?
+    public private(set) var activeSession: ActiveSessionDetails? {
+        didSet { LiveSession.active = activeSession }
+    }
     
     /// Callback when external changes are detected (e.g., widget stopped the timer)
     public var onExternalChange: (() -> Void)?

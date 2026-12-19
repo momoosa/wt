@@ -113,7 +113,22 @@ final class PlaceStore {
 final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
     static let shared = PlaceMonitor()
     private let manager = CLLocationManager()
-    private var located: CheckedContinuation<CLLocation?, Never>?
+    /// Everyone waiting on the next fix: opening the app and "I'm at home now" can overlap,
+    /// and one mustn't cancel the other.
+    private var waiting: [CheckedContinuation<CLLocation?, Never>] = []
+
+    private func nextFix() async -> CLLocation? {
+        await withCheckedContinuation { continuation in
+            waiting.append(continuation)
+            if waiting.count == 1 { manager.requestLocation() }
+        }
+    }
+
+    private func deliver(_ location: CLLocation?) {
+        let all = waiting
+        waiting = []
+        for c in all { c.resume(returning: location) }
+    }
 
     private override init() {
         super.init()
@@ -176,12 +191,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         guard !PlaceStore.shared.places.isEmpty,
               [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return }
         Task {
-            let location = await withCheckedContinuation { continuation in
-                located?.resume(returning: nil)
-                located = continuation
-                manager.requestLocation()
-            }
-            guard let location else { return }
+            guard let location = await nextFix() else { return }
             for kind in PlaceStore.inside(location, of: PlaceStore.shared.places).symmetricDifference(PlaceStore.shared.inside) {
                 if PlaceStore.inside(location, of: PlaceStore.shared.places).contains(kind) {
                     PlaceStore.shared.entered(kind)
@@ -202,21 +212,17 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
             for _ in 0..<60 where manager.authorizationStatus == .notDetermined { try? await Task.sleep(for: .milliseconds(500)) }
         }
         guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return nil }
-        let location = await withCheckedContinuation { continuation in
-            located?.resume(returning: nil)
-            located = continuation
-            manager.requestLocation()
-        }
+        let location = await nextFix()
         if manager.authorizationStatus == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
         return location
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didUpdateLocations locations: [CLLocation]) {
         let last = locations.last
-        Task { @MainActor in self.located?.resume(returning: last); self.located = nil }
+        Task { @MainActor in self.deliver(last) }
     }
 
     nonisolated func locationManager(_ manager: CLLocationManager, didFailWithError error: Error) {
-        Task { @MainActor in self.located?.resume(returning: nil); self.located = nil }
+        Task { @MainActor in self.deliver(nil) }
     }
 }

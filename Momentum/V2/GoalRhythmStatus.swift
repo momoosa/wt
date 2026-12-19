@@ -14,6 +14,23 @@ import MomentumKit
 
 // MARK: - Status
 
+/// The session that's running now, so Today's progress counts it as it goes rather than
+/// only once it's stopped. Set by SessionTimerManager.
+enum LiveSession {
+    static var active: ActiveSessionDetails?
+}
+
+extension GoalSession {
+    /// Time logged today, plus the run under way if this is the running session. Worked out
+    /// from `now`, not the timer's tick, so views showing it redraw on their own schedule.
+    func v2Elapsed(now: Date) -> TimeInterval {
+        let logged = elapsedTime
+        guard let live = LiveSession.active, live.id == id, targetUnit.isTimeBased else { return logged }
+        let total = live.isPaused ? live.elapsedTime : live.elapsedTime + max(0, now.timeIntervalSince(live.startDate))
+        return max(logged, total)
+    }
+}
+
 struct GoalCardStatus: Equatable {
     /// Shows CATCH UP. Only quota rhythms can be behind.
     var isBehind: Bool
@@ -130,7 +147,7 @@ extension Goal {
         let calendar = Calendar.current
         guard let today = (goalSessions ?? []).first(where: { s in s.day.map { calendar.isDate($0.startDate, inSameDayAs: now) } ?? false })
         else { return nil }
-        let minutes = Int(today.elapsedTime / 60)
+        let minutes = Int(today.v2Elapsed(now: now) / 60)
         guard let settings else {
             let dayTarget = unifiedTarget(for: calendar.component(.weekday, from: now))
             guard targetUnit.isTimeBased else {
@@ -379,13 +396,13 @@ extension Goal {
         let thisWeek = (goalSessions ?? []).filter { s in s.day.map { week.contains($0.startDate) } ?? false }
         // A session counts once it reaches its length, is ticked or is marked done.
         func isDone(_ s: GoalSession) -> Bool {
-            s.markedComplete || V2Tick.count(in: s) > 0 || s.elapsedTime >= perSession - 1
+            s.markedComplete || V2Tick.count(in: s) > 0 || s.v2Elapsed(now: now) >= perSession - 1
         }
         let done = thisWeek.filter(isDone)
         let today = thisWeek.first { $0.day.map { calendar.isDate($0.startDate, inSameDayAs: now) } ?? false }
 
         var p = TargetProgress(
-            minutesThisWeek: Int(thisWeek.reduce(0) { $0 + $1.elapsedTime } / 60),
+            minutesThisWeek: Int(thisWeek.reduce(0) { $0 + $1.v2Elapsed(now: now) } / 60),
             sessionsThisWeek: done.count,
             daysDoneThisWeek: Set(done.compactMap { $0.day.map { calendar.component(.weekday, from: $0.startDate) } }),
             doneToday: today.map(isDone) ?? false,

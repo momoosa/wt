@@ -68,6 +68,8 @@ enum V2Notifications {
         content.title = "\(title) is done for today"
         content.body = "\(EditorFormat.minutes(max(1, Int((target / 60).rounded())))) reached. The timer is still running, so stop it or keep going."
         content.sound = .default
+        // Time Sensitive: through Focus and summaries, so it sounds and vibrates when it happens.
+        content.interruptionLevel = .timeSensitive
         content.userInfo = ["goalId": goalID.uuidString]
         center.add(UNNotificationRequest(identifier: goalDoneID, content: content,
                                          trigger: UNTimeIntervalNotificationTrigger(timeInterval: remaining, repeats: false)))
@@ -94,6 +96,7 @@ enum V2Notifications {
             content.title = alert.title
             content.body = alert.body
             content.sound = .default
+            content.interruptionLevel = .timeSensitive
             content.threadIdentifier = "v2-intervals"
             center.add(UNNotificationRequest(identifier: id, content: content,
                                              trigger: UNTimeIntervalNotificationTrigger(timeInterval: delay, repeats: false)))

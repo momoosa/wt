@@ -105,8 +105,15 @@ public final class ActiveSessionDetails: SessionProgressProvider, Equatable {
     }
     
     /// Adjust the start time by a given offset (positive = earlier, negative = later)
-    public func adjustStartTime(by offset: TimeInterval) {
-        startDate = startDate.addingTimeInterval(offset)
+    /// Moves the start: a negative offset means it started earlier (more time logged).
+    /// While paused the logged time changes directly, since the start isn't counting.
+    /// Never leaves less than nothing logged.
+    public func adjustStartTime(by offset: TimeInterval, now: Date = .now) {
+        if isPaused {
+            elapsedTime = max(0, elapsedTime - offset)
+        } else {
+            startDate = min(startDate.addingTimeInterval(offset), now.addingTimeInterval(elapsedTime))
+        }
     }
     
     /// Takes on a state recorded elsewhere: a Live Activity pause or resume, or the
