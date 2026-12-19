@@ -5,7 +5,7 @@
 //  Enforces wind-down while Momentum is closed: shields the chosen apps at the
 //  start of the nightly window and lifts the shield at wake-up. Reads the same
 //  App Group settings the app writes (V2Keys.windDown). Also locks the paired apps again when
-//  the minutes earned with a bounty run out.
+//  the minutes earned with a bounty run out, and when a paused session outlasts its grace.
 //
 
 import DeviceActivity
@@ -39,6 +39,14 @@ final class MomentumDeviceActivityMonitor: DeviceActivityMonitor {
         switch activity.rawValue {
         case "momentum.winddown": store.clearAllSettings()
         case "momentum.bounty": lockPairedApps()
+        case "momentum.pauseRelock":
+            // Resumed in the meantime, or earned minutes are open: leave them.
+            guard let defaults = UserDefaults(suiteName: appGroup),
+                  defaults.object(forKey: "v2.pauseRelockAt") != nil else { return }
+            defaults.removeObject(forKey: "v2.pauseRelockAt")
+            if let until = defaults.object(forKey: "v2.bountyUntil") as? Date, until > .now { return }
+            lockPairedApps()
+            defaults.removeObject(forKey: "v2.unlockedTheme")
         default: break
         }
     }

@@ -161,7 +161,9 @@ class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCenterDele
     // Handle notification taps
     func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler completionHandler: @escaping () -> Void) {
         let userInfo = response.notification.request.content.userInfo
-        if FinishByAlerts.handle(response) || PlaceArrival.handle(response) { return completionHandler() }
+        if FinishByAlerts.handle(response) || PlaceArrival.handle(response) || ShieldTap.handle(response) {
+            return completionHandler()
+        }
         // v2: launch source for recap rules + notification ledger (no-op when v2 is off)
         UserDefaults.v2.set(response.actionIdentifier == UNNotificationDefaultActionIdentifier
                             ? LaunchSource.notificationBody.rawValue

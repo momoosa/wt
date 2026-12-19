@@ -8,13 +8,17 @@
 //  theme so pairings never fight each other or the existing goal blocking.
 //
 //  Note: shields applied here persist while the app is closed (ManagedSettings
-//  is system state). Minutes earned with a bounty are locked again by the Device
-//  Activity extension (MomentumDeviceActivityMonitor/); a pause isn't yet.
+//  is system state). The Device Activity extension (MomentumDeviceActivityMonitor/)
+//  locks the apps again when earned minutes run out, and when a pause outlasts the
+//  grace period, so both work with the app closed.
 //
 
 import SwiftUI
+import UserNotifications
 import FamilyControls
 import ManagedSettings
+import DeviceActivity
+import OSLog
 import MomentumKit
 
 @MainActor
@@ -61,9 +65,13 @@ final class PairedAppsManager {
     // MARK: Session hooks
 
     /// Call whenever the active session or its paused state changes.
-    func sessionDidChange(theme: GlowTheme?, isPaused: Bool) {
+    func sessionDidChange(theme: GlowTheme?, isPaused: Bool, now: Date = .now) {
         guard ScreenTimeManager.shared.isAuthorized else { return }
         relockTask?.cancel()
+        // Any change but "still paused" ends a pending re-lock.
+        if !(isPaused && theme.map(hasPairing(for:)) == true && !BountyStore.shared.isOpen(now: now)) {
+            cancelPauseRelock()
+        }
 
         guard let theme, hasPairing(for: theme) else {
             if BountyStore.shared.isOpen() { return setUnlocked(nil) }
@@ -79,12 +87,23 @@ final class PairedAppsManager {
         guard !BountyStore.shared.isOpen() else { return setUnlocked(isPaused ? nil : theme) }
 
         if isPaused {
-            let grace = pauseGraceSeconds
-            relockTask = Task { [weak self] in
-                try? await Task.sleep(for: .seconds(grace))
-                guard !Task.isCancelled else { return }
-                self?.lock(theme)
-                self?.setUnlocked(nil)
+            // The same deadline however often this is called (the app reopening, say).
+            let at = Self.pauseRelockAt ?? now.addingTimeInterval(TimeInterval(pauseGraceSeconds))
+            // Already locked (by the extension while the app was closed): nothing to time.
+            let stillOpen = UserDefaults.v2.string(forKey: V2Keys.unlockedTheme) == theme.rawValue
+            if at <= now || !stillOpen {
+                lock(theme)
+                setUnlocked(nil)
+                cancelPauseRelock()
+            } else {
+                schedulePauseRelock(at: at)
+                relockTask = Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(at.timeIntervalSince(now)))
+                    guard !Task.isCancelled else { return }
+                    self?.lock(theme)
+                    self?.setUnlocked(nil)
+                    self?.cancelPauseRelock()
+                }
             }
         } else {
             unlock(theme)
@@ -106,6 +125,32 @@ final class PairedAppsManager {
     func lockAll() {
         setUnlocked(nil)
         for theme in pairedThemes { lock(theme) }
+    }
+
+    // MARK: Re-lock after a pause, app open or not
+
+    private static let pauseRelockKey = "v2.pauseRelockAt"
+    private static let pauseActivity = DeviceActivityName(rawValue: "momentum.pauseRelock")
+
+    private static var pauseRelockAt: Date? { UserDefaults.v2.object(forKey: pauseRelockKey) as? Date }
+
+    /// The extension locks the paired apps at `at`. iOS won't time less than 15 minutes, so
+    /// the stretch it's given starts in the past and ends at the re-lock.
+    private func schedulePauseRelock(at: Date) {
+        guard Self.pauseRelockAt != at else { return }
+        UserDefaults.v2.set(at, forKey: Self.pauseRelockKey)
+        let parts: Set<Calendar.Component> = [.year, .month, .day, .hour, .minute, .second]
+        let schedule = DeviceActivitySchedule(intervalStart: Calendar.current.dateComponents(parts, from: at.addingTimeInterval(-16 * 60)),
+                                              intervalEnd: Calendar.current.dateComponents(parts, from: at), repeats: false)
+        do { try DeviceActivityCenter().startMonitoring(Self.pauseActivity, during: schedule) } catch {
+            AppLogger.app.error("Couldn't time the re-lock after a pause: \(error.localizedDescription)")
+        }
+    }
+
+    private func cancelPauseRelock() {
+        guard Self.pauseRelockAt != nil else { return }
+        UserDefaults.v2.removeObject(forKey: Self.pauseRelockKey)
+        DeviceActivityCenter().stopMonitoring([Self.pauseActivity])
     }
 
     // MARK: ManagedSettings
@@ -154,6 +199,22 @@ final class PairedAppsManager {
     }
 }
 
+// MARK: - From a locked app
+
+/// The notification a locked app's "Start a … session" button posts (MomentumShieldAction/):
+/// opens today's top goal in that theme, or just the app.
+@MainActor
+enum ShieldTap {
+    static func handle(_ response: UNNotificationResponse) -> Bool {
+        guard response.notification.request.identifier == "v2-shield" else { return false }
+        if let theme = response.notification.request.content.userInfo["theme"] as? String,
+           let item = WidgetTodaySnapshot.load()?.items.first(where: { $0.theme == theme }) {
+            PendingOpen.shared.target = .goal(item.goalID)
+        }
+        return true
+    }
+}
+
 // MARK: - Settings screen
 
 struct PairedAppsView: View {
@@ -161,14 +222,13 @@ struct PairedAppsView: View {
     @State private var screenTime = ScreenTimeManager.shared
     @State private var picking: GlowTheme?
     @State private var draft = FamilyActivitySelection()
+    @State private var explaining = false
 
     var body: some View {
         List {
             if !screenTime.isAuthorized {
                 Section {
-                    Button("Allow Screen Time access") {
-                        Task { try? await screenTime.requestAuthorization() }
-                    }
+                    Button("Allow Screen Time access") { explaining = true }
                 } footer: {
                     Text("Momentum needs Screen Time access to lock and unlock apps. Nothing leaves your phone.")
                 }
@@ -220,6 +280,7 @@ struct PairedAppsView: View {
         }
         .glowForm()
         .navigationTitle("Paired apps")
+        .sheet(isPresented: $explaining) { ScreenTimeExplainerSheet { _ in } }
         .familyActivityPicker(
             isPresented: Binding(get: { picking != nil }, set: { if !$0 { commit() } }),
             selection: $draft

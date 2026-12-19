@@ -12,6 +12,7 @@
 //
 
 import SwiftUI
+import FamilyControls
 import HealthKit
 import MomentumKit
 
@@ -568,8 +569,11 @@ private struct SetupV2: View {
     @State private var weather = true
     @State private var health = false
     @State private var notifications = true
+    @State private var pickingApps = false
+    @State private var appsDraft = FamilyActivitySelection()
+    @State private var appsChosen = false
 
-    private let total = 4
+    private let total = 5
     private var theme: GlowTheme {
         carried?.theme ?? GlowTheme.infer(tagTitle: nil, themeID: nil, goalTitle: title)
     }
@@ -590,6 +594,7 @@ private struct SetupV2: View {
                     case 0: goalStep
                     case 1: slotsStep
                     case 2: permissionsStep
+                    case 3: appsStep
                     default: liveStep
                     }
                 }
@@ -632,6 +637,7 @@ private struct SetupV2: View {
         case 2:
             let on = [location, calendar, weather, health].filter { $0 }.count
             return on == 4 ? "Suggest my moments" : "Continue with \(on) of 4"
+        case 3: return appsChosen ? "Continue" : "Skip for now"
         default: return "Go to Today"
         }
     }
@@ -770,7 +776,49 @@ private struct SetupV2: View {
         }
     }
 
-    // Step 4
+    // Step 4 — optional: lock distracting apps until there's been time for the goal.
+    private var appsStep: some View {
+        VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: 6) {
+                Text("Earn your apps").font(Glow.heading(28))
+                Text("Optional. Momentum can keep distracting apps closed until you've made time for \(title.isEmpty ? "your goal" : title).")
+                    .font(Glow.body(15)).foregroundStyle(Glow.inkSoft)
+            }
+            ScreenTimeExplainerPoints(theme: theme)
+                .padding(16)
+                .glowCard(radius: 18)
+            if appsChosen {
+                Label("\(PairedAppsManager.shared.summary(for: theme)) open during \(theme.displayName.lowercased()) sessions",
+                      systemImage: "checkmark.circle.fill")
+                    .font(Glow.body(14, weight: .bold))
+                    .foregroundStyle(theme.accent)
+            }
+            Button {
+                Task {
+                    if !ScreenTimeManager.shared.isAuthorized { try? await ScreenTimeManager.shared.requestAuthorization() }
+                    guard ScreenTimeManager.shared.isAuthorized else { return }
+                    appsDraft = PairedAppsManager.shared.selection(for: theme)
+                    pickingApps = true
+                }
+            } label: {
+                Label(appsChosen ? "Change apps" : "Choose apps", systemImage: "apps.iphone")
+                    .font(Glow.body(15, weight: .heavy))
+                    .padding(.horizontal, 18).padding(.vertical, 12)
+                    .background(theme.tint, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Text("iOS asks for Screen Time access first. You can set this up later in Me → Paired apps.")
+                .font(Glow.body(12.5)).foregroundStyle(Glow.inkSoft)
+        }
+        .familyActivityPicker(isPresented: $pickingApps, selection: $appsDraft)
+        .onChange(of: pickingApps) { _, open in
+            guard !open else { return }
+            PairedAppsManager.shared.setSelection(appsDraft, for: theme)
+            appsChosen = PairedAppsManager.shared.hasPairing(for: theme)
+        }
+    }
+
+    // Step 5
     private var liveStep: some View {
         let suggested = MomentStore.starterMoments().filter { $0.includedThemes.contains(theme.momentTheme) }
         return VStack(alignment: .leading, spacing: 14) {
