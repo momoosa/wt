@@ -20,6 +20,8 @@ struct GoalDetailV2View: View {
     var onStart: () -> Void
     var onAddEntry: () -> Void
     var onFinishBy: () -> Void
+    var onMarkDone: () -> Void = {}
+    var onMarkNotDone: () -> Void = {}
     var onSkip: () -> Void
     var onEdit: () -> Void
     var onAllDetails: () -> Void
@@ -71,6 +73,7 @@ struct GoalDetailV2View: View {
                     .sectionAnchor(DetailSection.overview, in: $sectionY)
                 startButton
                 actionTiles
+                markDoneRow
                 if !isSkipped, !session.v2IsDone {
                     FinishByRow(session: session, onPick: onFinishBy)
                 }
@@ -276,6 +279,30 @@ struct GoalDetailV2View: View {
         .buttonStyle(.plain)
     }
 
+    /// "Mark as done for today" — for when it's done in less than the amount (a routine
+    /// finished early). Once marked: says so, with a way to take it back.
+    @ViewBuilder private var markDoneRow: some View {
+        if session.markedComplete {
+            HStack(spacing: 6) {
+                Image(systemName: "checkmark.circle.fill").foregroundStyle(theme.accent)
+                Text("Marked done for today").foregroundStyle(Glow.inkSoft)
+                Button("Undo", action: onMarkNotDone)
+                    .fontWeight(.heavy)
+                    .foregroundStyle(Glow.ink)
+                    .frame(minHeight: 44)
+            }
+            .font(Glow.body(13))
+        } else if !isSkipped, !session.v2IsDone {
+            Button(action: onMarkDone) {
+                Label("Mark as done for today", systemImage: "checkmark.circle")
+                    .font(Glow.body(13.5, weight: .bold))
+                    .foregroundStyle(Glow.ink)
+                    .frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(.plain)
+        }
+    }
+
     private var actionTiles: some View {
         HStack(spacing: 10) {
             tile("Add entry", "plus", onAddEntry)
@@ -325,6 +352,7 @@ struct GoalDetailV2View: View {
             }
             return hist.map { SessionSample(start: $0.startDate, minutes: $0.duration / 60, completed: s.hasMetDailyTarget) }
         }
+        if let s = shorterAmountInsight { return s }
         if let t = InsightEngine.timeOfDayInsight(goalTitle: goal.title, samples: samples) { return t }
 
         let policy = NotificationPolicy(budget: V2Settings.budget)
@@ -335,6 +363,34 @@ struct GoalDetailV2View: View {
         return InsightEngine.targetInsight(goalTitle: goal.title,
                                            weeklyMinutes: weeklyMinutesHistory(weeks: 4),
                                            targetMinutes: Int(goal.unifiedWeeklyTarget / 60))
+    }
+
+    /// Daily and most-days goals: today's amount in minutes, nil for other rhythms.
+    private var dailyAmount: Int? {
+        guard let s = goal.rhythmSettings else { return nil }
+        switch s.target {
+        case .daily(let m), .mostDays(_, let m): return m ?? s.sessionMinutes
+        default: return nil
+        }
+    }
+
+    /// Marked done by hand in less than the amount, on several of the last 14 days.
+    private var shorterAmountInsight: Insight? {
+        guard let amount = dailyAmount else { return nil }
+        let cutoff = Calendar.current.date(byAdding: .day, value: -14, to: .now) ?? .now
+        let minutes = (goal.goalSessions ?? [])
+            .filter { $0.markedComplete && ($0.day?.startDate ?? .distantPast) >= cutoff }
+            .map { $0.elapsedTime / 60 }
+        return InsightEngine.shorterAmountInsight(goalTitle: goal.title, amount: amount,
+                                                  markedShortMinutes: minutes, routineMinutes: routineMinutes)
+    }
+
+    /// The routine's length when every step is timed; nil with counted steps (no fixed length).
+    private var routineMinutes: Int? {
+        let items = GoalEditorV2Saver.draft(for: goal, moments: moments.moments).items
+        let steps = IntervalItem.expand(items)
+        guard !steps.isEmpty, steps.allSatisfy({ $0.reps == nil }) else { return nil }
+        return max(1, Int((Double(IntervalItem.totalSeconds(items)) / 60).rounded()))
     }
 
     private func weeklyMinutesHistory(weeks: Int) -> [Int] {
@@ -364,6 +420,11 @@ struct GoalDetailV2View: View {
             let days = Double(goal.hasSchedule ? max(goal.scheduledWeekdays.count, 1) : 7)
             goal.unifiedDailyTarget = Double(minutes * 60) / days
             goal.perDayTargets = [:]
+        case .setDailyAmount(let minutes):
+            // Through the editor's own save, so the rhythm, legacy fields and plan agree.
+            var draft = GoalEditorV2Saver.draft(for: goal, moments: moments.moments)
+            draft.minutes = minutes
+            _ = GoalEditorV2Saver.save(draft, to: goal, isNew: false, context: modelContext, allGoals: allGoals)
         case .pauseNudges:
             V2Settings.silence(goalID: goal.id, until: .now.addingTimeInterval(7 * 86_400))
         }

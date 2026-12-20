@@ -63,6 +63,8 @@ struct NowPlayingV2View: View {
     let onStopTapped: () -> Void
     var onPauseTapped: (() -> Void)? = nil
     var onAdjustStartTime: ((TimeInterval) -> Void)? = nil
+    /// Done for today, short of the amount: offered when a routine's steps are all done.
+    var onMarkDone: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -143,7 +145,9 @@ struct NowPlayingV2View: View {
                                 .padding(.bottom, 12)
                         }
                     }
-                    if onAdjustStartTime != nil {
+                    if routineFinishedEarly {
+                        routineDoneCard.padding(.bottom, 12)
+                    } else if onAdjustStartTime != nil {
                         startPill.padding(.bottom, 10)
                     }
                     if let pair = pairings.first {
@@ -228,6 +232,7 @@ struct NowPlayingV2View: View {
                     }
                     .frame(width: size.width * 0.42)
                     VStack(spacing: 10) {
+                        if routineFinishedEarly { routineDoneCard }
                         IntervalSetlist(timer: intervalTimer, theme: theme, palette: palette)
                         pills
                     }
@@ -273,6 +278,34 @@ struct NowPlayingV2View: View {
     }
 
     // MARK: Pieces
+
+    /// Every step done, but short of today's amount: the routine is the session.
+    private var routineFinishedEarly: Bool {
+        onMarkDone != nil && hasIntervals && intervalTimer.phase == .completed
+            && !session.markedComplete && target > 0 && elapsedTime(at: .now) < target
+    }
+
+    private var routineDoneCard: some View {
+        VStack(spacing: 10) {
+            Text("Every step done in \(Self.clock(elapsedTime(at: .now)))")
+                .font(Glow.body(14, weight: .bold))
+                .monospacedDigit()
+            Button { onMarkDone?() } label: {
+                Label("Mark today done", systemImage: "checkmark")
+                    .font(Glow.body(15, weight: .heavy))
+                    .foregroundStyle(palette.onAccent)
+                    .frame(maxWidth: .infinity, minHeight: 50)
+                    .background(palette.accent, in: Capsule())
+            }
+            .buttonStyle(.plain)
+            Text("Or keep the timer going to reach \(EditorFormat.minutes(Int(target / 60))).")
+                .font(Glow.body(12))
+                .opacity(0.7)
+        }
+        .padding(14)
+        .background(palette.surface(0.3), in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        .transition(.scale(scale: 0.96).combined(with: .opacity))
+    }
 
     /// "Started 07:12" — tap to say it started earlier (or later).
     private var startPill: some View {

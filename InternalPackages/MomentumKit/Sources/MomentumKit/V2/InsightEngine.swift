@@ -38,6 +38,8 @@ public struct Insight: Equatable, Sendable {
     public enum Change: Equatable, Sendable {
         case moveToDayPart(DayPart)
         case lowerTarget(toMinutes: Int)
+        /// The per-day amount (daily / most-days goals), in minutes.
+        case setDailyAmount(toMinutes: Int)
         case pauseNudges
     }
 
@@ -106,6 +108,41 @@ public enum InsightEngine {
             question: "Try \(newTarget) minutes a week for a while?",
             actionTitle: "Set \(newTarget) min",
             change: .lowerTarget(toMinutes: newTarget),
+            completionByPart: [:]
+        )
+    }
+
+    /// Done, but in less than the amount, more than once: the amount is likely just more than
+    /// the goal takes (a routine finished in 7 minutes of 10). `markedShortMinutes`: minutes on
+    /// each recent day the goal was marked done by hand short of `amount`. Uses the median so
+    /// one quick day doesn't pull it down. `routineMinutes`: the routine's timed length, when
+    /// every step has one; named when it agrees with the usual time.
+    public static func shorterAmountInsight(goalTitle: String, amount: Int, markedShortMinutes: [Double],
+                                            routineMinutes: Int?, minimumDays: Int = 4) -> Insight? {
+        let days = markedShortMinutes.filter { $0 >= 1 && $0 < Double(amount) }.sorted()
+        guard amount > 1, days.count >= minimumDays else { return nil }
+        let mid = days.count / 2
+        let median = days.count % 2 == 0 ? (days[mid - 1] + days[mid]) / 2 : days[mid]
+        let usual = max(1, Int(median.rounded()))
+        // Close enough to the amount already: not worth a change.
+        guard usual < amount, Double(usual) <= Double(amount) * 0.9 else { return nil }
+        let n = days.count
+        if let r = routineMinutes, r < amount, abs(r - usual) <= 2 {
+            return Insight(
+                good: "Your \(goalTitle) routine is \(r) min of steps",
+                weak: nil,
+                question: "You've marked it done in about \(usual) min on \(n) days. Make the daily amount \(r) min instead of \(amount)?",
+                actionTitle: "Set \(r) min",
+                change: .setDailyAmount(toMinutes: r),
+                completionByPart: [:]
+            )
+        }
+        return Insight(
+            good: "\(goalTitle) usually takes you about \(usual) min",
+            weak: nil,
+            question: "You've marked it done short of \(amount) min on \(n) days. Make the daily amount \(usual) min?",
+            actionTitle: "Set \(usual) min",
+            change: .setDailyAmount(toMinutes: usual),
             completionByPart: [:]
         )
     }

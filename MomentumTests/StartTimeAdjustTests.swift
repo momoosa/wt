@@ -77,3 +77,51 @@ struct DayDoneStatsTests {
         #expect(stats.week[stats.todayIndex])
     }
 }
+
+@Suite("Planning keeps skips")
+@MainActor
+struct PlanningKeepsSkipsTests {
+    @Test("A new plan doesn't bring back a skipped session")
+    func keepsSkip() {
+        let day = Day(start: .now, end: .now, calendar: .current)
+        let skipped = GoalSession(title: "Read", goal: Goal(title: "Read"), day: day)
+        skipped.status = .skipped
+        skipped.markPlanned()
+        #expect(skipped.status == .skipped)
+        let suggested = GoalSession(title: "Walk", goal: Goal(title: "Walk"), day: day)
+        suggested.status = .suggestion
+        suggested.markPlanned()
+        #expect(suggested.status == .active)
+    }
+}
+
+@Suite("Shorter amount suggestion")
+struct ShorterAmountInsightTests {
+    @Test("Uses the usual time and the real amount")
+    func usesRealNumbers() {
+        let i = InsightEngine.shorterAmountInsight(goalTitle: "Mobility", amount: 10,
+                                                   markedShortMinutes: [7.2, 6.8, 7.4, 6.9], routineMinutes: nil)
+        #expect(i?.change == .setDailyAmount(toMinutes: 7))
+        #expect(i?.good == "Mobility usually takes you about 7 min")
+        let j = InsightEngine.shorterAmountInsight(goalTitle: "Yoga", amount: 30,
+                                                   markedShortMinutes: [21, 22, 19, 24, 22], routineMinutes: nil)
+        #expect(j?.change == .setDailyAmount(toMinutes: 22))
+        #expect(j?.question.contains("short of 30 min on 5 days") == true)
+    }
+
+    @Test("Names the routine's length when it agrees")
+    func routine() {
+        let i = InsightEngine.shorterAmountInsight(goalTitle: "Mobility", amount: 10,
+                                                   markedShortMinutes: [7, 7, 8, 7], routineMinutes: 8)
+        #expect(i?.change == .setDailyAmount(toMinutes: 8))
+        #expect(i?.good == "Your Mobility routine is 8 min of steps")
+    }
+
+    @Test("Quiet with too few days, or when it's nearly the amount")
+    func quiet() {
+        #expect(InsightEngine.shorterAmountInsight(goalTitle: "A", amount: 10, markedShortMinutes: [7, 7, 7], routineMinutes: nil) == nil)
+        #expect(InsightEngine.shorterAmountInsight(goalTitle: "A", amount: 10, markedShortMinutes: [9.6, 9.7, 9.8, 9.6], routineMinutes: nil) == nil)
+        // Days at or over the amount aren't "short".
+        #expect(InsightEngine.shorterAmountInsight(goalTitle: "A", amount: 10, markedShortMinutes: [12, 11, 7, 7], routineMinutes: nil) == nil)
+    }
+}

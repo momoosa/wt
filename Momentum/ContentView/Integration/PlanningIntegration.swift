@@ -354,7 +354,7 @@ extension ContentView {
                             reasons: reasons
                         )
                     }
-                    existingSession.status = .active
+                    existingSession.markPlanned()
                 } else {
                     // Create a new GoalSession only if one doesn't exist
                     let session = GoalSession(title: matchedGoal.title, goal: matchedGoal, day: day)
@@ -395,5 +395,13 @@ extension ContentView {
             _ = withTransaction(transaction) {
                 modelContext.safeSave()
             }
+    }
+}
+
+extension GoalSession {
+    /// A new plan includes this session. A plan can promote a suggestion, but never brings
+    /// back a session you skipped today: re-planning on launch used to undo skips.
+    func markPlanned() {
+        if status != .skipped { status = .active }
     }
 }

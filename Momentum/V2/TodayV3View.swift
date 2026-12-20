@@ -28,6 +28,8 @@ struct TodayV3View: View {
     var onSkip: (GoalSession) -> Void = { _ in }
     var onUnskip: (GoalSession) -> Void = { _ in }
     var onFinishBy: (GoalSession) -> Void = { _ in }
+    var onMarkDone: (GoalSession) -> Void = { _ in }
+    var onMarkNotDone: (GoalSession) -> Void = { _ in }
     var onOpenRecap: () -> Void = {}
     var onCloseRecap: () -> Void = {}
     /// Shared namespace for the card → detail zoom transition.
@@ -38,6 +40,7 @@ struct TodayV3View: View {
     @State private var laterStore = LaterStore.shared
     @State private var finishBy = FinishByStore.shared
     @State private var scrollState = TodayScrollState()
+    @State private var showAllSkipped = false
     @Environment(\.scenePhase) private var scenePhase
     /// Where each section starts, in content coordinates.
     @State private var sectionY: [TodaySection: CGFloat] = [:]
@@ -71,7 +74,10 @@ struct TodayV3View: View {
 
                     // Everything planned for today is done.
                     if snap.isDayDone {
-                        DayDoneCard(stats: DayDoneStats(done: snap.done, all: sessions, now: now))
+                        DayDoneCard(stats: DayDoneStats(done: snap.done, all: sessions, now: now),
+                                    headStarts: HeadStart.pick(snap),
+                                    isRunning: { $0 == activeSessionID },
+                                    onPlay: onPlay, onOpen: onOpen)
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
                     }
 
@@ -148,29 +154,47 @@ struct TodayV3View: View {
                                         isRunning: session.id == activeSessionID, onPlay: { onPlay(session) })
                                     .glowZoomSource(id: session.id, in: zoomNamespace, radius: 14)
                                     .onTapGesture { onOpen(session) }
+                                    .contextMenu {
+                                        // Only a hand-marked goal can be un-marked; time reached stays reached.
+                                        if session.markedComplete {
+                                            Button("Not done after all", systemImage: "arrow.uturn.backward") { onMarkNotDone(session) }
+                                        }
+                                    }
                             }
                         }
                     }
 
                     if !snap.skipped.isEmpty {
-                        Menu {
-                            Section("Bring back") {
-                                ForEach(snap.skipped) { session in
-                                    Button(session.goal?.title ?? session.title, systemImage: "arrow.uturn.backward") { onUnskip(session) }
-                                }
+                        GlowSectionLabel(text: "Skipped today").padding(.top, 6)
+                            .sectionAnchor(TodaySection.skipped, in: $sectionY)
+                        let shown = showAllSkipped ? snap.skipped : Array(snap.skipped.prefix(3))
+                        VStack(spacing: 8) {
+                            ForEach(shown) { session in
+                                SkippedRow(session: session) { withAnimation { onUnskip(session) } }
+                                    .onTapGesture { onOpen(session) }
+                                    .transition(.opacity)
                             }
-                        } label: {
-                            Label("\(snap.skipped.count) skipped today", systemImage: "arrow.uturn.backward")
-                                .font(Glow.body(12.5, weight: .bold))
-                                .foregroundStyle(Glow.inkSoft)
-                                .frame(maxWidth: .infinity, minHeight: 44)
-                                .contentShape(Rectangle())
+                            if snap.skipped.count > 3 && !showAllSkipped {
+                                Button("Show \(snap.skipped.count - 3) more") { withAnimation { showAllSkipped = true } }
+                                    .font(Glow.body(12.5, weight: .bold))
+                                    .foregroundStyle(Glow.inkSoft)
+                                    .frame(maxWidth: .infinity, minHeight: 44)
+                                    .buttonStyle(.plain)
+                            }
                         }
-                        .buttonStyle(.plain)
                     }
 
                     if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 && snap.skipped.isEmpty {
                         EmptyToday()
+                    } else if snap.isDayDone {
+                        // The card already offers the held-back goals; just say what's paused.
+                        if snap.resting > 0 {
+                            Text("\(snap.resting) paused")
+                                .font(Glow.body(12.5))
+                                .foregroundStyle(Glow.inkSoft)
+                                .frame(maxWidth: .infinity)
+                                .padding(.top, 8)
+                        }
                     } else if snap.hiddenTickingOver > 0 || snap.resting > 0 {
                         Text([snap.hiddenTickingOver > 0 ? "+ \(snap.hiddenTickingOver) more when there's time" : nil,
                               snap.resting > 0 ? "\(snap.resting) paused" : nil].compactMap { $0 }.joined(separator: " · "))
@@ -246,7 +270,9 @@ struct TodayV3View: View {
 
     @ViewBuilder
     private func setAsideMenu(_ session: GoalSession) -> some View {
+        Button("Mark as done", systemImage: "checkmark.circle") { onMarkDone(session) }
         if let goal = session.goal, session.id != activeSessionID {
+            Divider()
             LaterMenuItems(goalID: goal.id)
             Divider()
             Button("Skip today", systemImage: "forward") { onSkip(session) }
@@ -264,6 +290,9 @@ struct TodayV3View: View {
         }
         if !snap.done.isEmpty {
             pills.append(SectionPill(id: .done, title: "Done today", symbol: "checkmark.circle.fill", count: snap.done.count))
+        }
+        if !snap.skipped.isEmpty {
+            pills.append(SectionPill(id: .skipped, title: "Skipped", symbol: "forward.fill", count: snap.skipped.count))
         }
         return pills
     }
@@ -289,6 +318,7 @@ enum TodaySection: Hashable {
     /// One of Later's groups, by `LaterGroup.id`.
     case later(String)
     case done
+    case skipped
 }
 
 // MARK: - Done toast
@@ -330,7 +360,7 @@ private enum DoneToast {
 /// scanned once (status, done-for-today, counter spacing) instead of once per
 /// list, per card and per ranking pass.
 @MainActor
-private struct TodaySnapshot {
+struct TodaySnapshot {
     var status: [UUID: GoalCardStatus] = [:]
     var ranked: [GoalSession] = []
     var waiting: [GoalSession] = []
@@ -343,7 +373,9 @@ private struct TodaySnapshot {
     var activeMomentName: String?
     var openIDs: [UUID] = []
     /// Ticking-over goals with no moment right now, and resting goals (README §18.6).
-    var hiddenTickingOver = 0
+    /// Ticking-over goals held back until one of their moments fits.
+    var heldBack: [GoalSession] = []
+    var hiddenTickingOver: Int { heldBack.count }
     var resting = 0
     /// Skipped for today; back tomorrow.
     var skipped: [GoalSession] = []
@@ -394,7 +426,7 @@ private struct TodaySnapshot {
                 let theme = goal.glowTheme.momentTheme
                 let mine = moments.filter { $0.isEnabled && $0.includes(goalID: goal.id, theme: theme) }
                 if !mine.isEmpty && !mine.contains(where: { $0.isActive(in: context) }) {
-                    hiddenTickingOver += 1
+                    heldBack.append(session)
                     continue
                 }
             }
@@ -945,6 +977,41 @@ private struct DoneRow: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
         .glowCard(radius: 14, fill: AnyShapeStyle(Glow.card.opacity(0.6)))
+    }
+}
+
+/// Set aside for today: dimmed, not struck through (it isn't done), with a way back.
+private struct SkippedRow: View {
+    let session: GoalSession
+    let onBringBack: () -> Void
+
+    var body: some View {
+        let theme = session.glowTheme
+        HStack(spacing: 12) {
+            GlowGlyphTile(symbol: session.goal?.glowSymbol ?? "circle", theme: theme, size: 30)
+                .saturation(0.2)
+                .opacity(0.7)
+            Text(session.goal?.title ?? session.title)
+                .font(Glow.body(14, weight: .bold))
+                .foregroundStyle(Glow.inkSoft)
+                .lineLimit(1)
+            Spacer(minLength: 6)
+            Button(action: onBringBack) {
+                Label("Bring back", systemImage: "arrow.uturn.backward")
+                    .font(Glow.body(12, weight: .bold))
+                    .foregroundStyle(Glow.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(Glow.paper, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Bring back \(session.goal?.title ?? session.title)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glowCard(radius: 14, fill: AnyShapeStyle(Glow.card.opacity(0.45)))
+        .accessibilityElement(children: .contain)
     }
 }
 

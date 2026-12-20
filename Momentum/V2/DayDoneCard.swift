@@ -91,6 +91,35 @@ struct DayDoneStats: Equatable {
     }
 }
 
+/// Something worth doing once today's done, because it puts you ahead.
+struct HeadStart: Identifiable {
+    let session: GoalSession
+    let reason: String
+    let isTick: Bool
+    var id: UUID { session.id }
+
+    /// Weekly-minutes goals with room left (minutes today count for the week), least full
+    /// first; then ticking-over goals that were waiting for time. Skipped, paused and
+    /// per-day or per-session goals don't gain from more today, so they're left out.
+    static func pick(_ snap: TodaySnapshot, limit: Int = 3) -> [HeadStart] {
+        var weekly: [(HeadStart, Double)] = []
+        for session in snap.done {
+            guard let s = snap.status[session.id], !s.isTick, s.hasPace, s.fraction < 1 else { continue }
+            switch s.kind {
+            case .minutesPerWeek?, nil: break      // nil: older goals, judged by the week's minutes
+            default: continue
+            }
+            weekly.append((HeadStart(session: session, reason: s.line, isTick: false), s.fraction))
+        }
+        let ahead = weekly.sorted { $0.1 < $1.1 }.map(\.0)
+        let waiting = snap.heldBack.map { session in
+            HeadStart(session: session, reason: "Ticking over · now's a good time",
+                      isTick: snap.status[session.id]?.isTick == true)
+        }
+        return Array((ahead + waiting).prefix(limit))
+    }
+}
+
 private func uniqueGoals(_ sessions: [GoalSession]) -> [Goal] {
     var seen = Set<ObjectIdentifier>()
     return sessions.compactMap(\.goal).filter { seen.insert(ObjectIdentifier($0)).inserted }
@@ -98,6 +127,10 @@ private func uniqueGoals(_ sessions: [GoalSession]) -> [Goal] {
 
 struct DayDoneCard: View {
     let stats: DayDoneStats
+    var headStarts: [HeadStart] = []
+    var isRunning: (UUID) -> Bool = { _ in false }
+    var onPlay: (GoalSession) -> Void = { _ in }
+    var onOpen: (GoalSession) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var appeared = false
 
@@ -110,9 +143,13 @@ struct DayDoneCard: View {
                 tile(value: "\(stats.streak)", label: stats.streak == 1 ? "day in a row" : "days in a row")
             }
             weekStrip
-            Text("Anything more is a bonus. Start any goal below to keep going.")
-                .font(Glow.body(12.5))
-                .foregroundStyle(Glow.inkSoft)
+            if headStarts.isEmpty {
+                Text("Anything more is a bonus. Start any goal below to keep going.")
+                    .font(Glow.body(12.5))
+                    .foregroundStyle(Glow.inkSoft)
+            } else {
+                headStartList
+            }
         }
         .padding(20)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -247,6 +284,38 @@ struct DayDoneCard: View {
         }
         .accessibilityElement(children: .ignore)
         .accessibilityLabel("This week: \(stats.week.prefix(stats.todayIndex + 1).filter { $0 }.count) of \(stats.todayIndex + 1) days so far")
+    }
+
+    // MARK: Head start
+
+    private var headStartList: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Divider().padding(.bottom, 4)
+            VStack(alignment: .leading, spacing: 2) {
+                Text("Get a head start").font(Glow.heading(16)).foregroundStyle(Glow.ink)
+                Text("Anything more is a bonus, and these put you ahead.")
+                    .font(Glow.body(12.5)).foregroundStyle(Glow.inkSoft)
+            }
+            ForEach(headStarts) { item in
+                let theme = item.session.glowTheme
+                HStack(spacing: 12) {
+                    GlowGlyphTile(symbol: item.session.goal?.glowSymbol ?? "circle", theme: theme, size: 36)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(item.session.goal?.title ?? item.session.title)
+                            .font(Glow.body(14, weight: .bold)).foregroundStyle(Glow.ink).lineLimit(1)
+                        Text(item.reason)
+                            .font(Glow.body(12)).foregroundStyle(Glow.inkSoft).lineLimit(1)
+                    }
+                    Spacer(minLength: 6)
+                    GlowPlayButton(theme: theme, style: .gradient, size: 38, isRunning: isRunning(item.session.id),
+                                   isTick: item.isTick) { onPlay(item.session) }
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { onOpen(item.session) }
+                .accessibilityElement(children: .combine)
+                .accessibilityAction(named: "Open") { onOpen(item.session) }
+            }
+        }
     }
 
     private var dayFill: AnyShapeStyle {

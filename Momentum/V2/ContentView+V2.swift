@@ -53,6 +53,8 @@ extension ContentView {
             onSkip: { session in withAnimation { skip(session: session) } },
             onUnskip: { session in withAnimation { viewModel.sessionViewModel.resumeSession(session) } },
             onFinishBy: { session in v2.finishBySession = session },
+            onMarkDone: { session in markDoneV2(session) },
+            onMarkNotDone: { session in markNotDoneV2(session) },
             onOpenRecap: { v2.showRecap = true },
             onCloseRecap: { withAnimation { v2.bannerVisible = false } },
             zoomNamespace: animation
@@ -134,6 +136,8 @@ extension ContentView {
                 onStart: { handleV2Play(session) },
                 onAddEntry: { navigation.sessionToLogManually = session },
                 onFinishBy: { v2.finishBySession = session },
+                onMarkDone: { markDoneV2(session) },
+                onMarkNotDone: { markNotDoneV2(session) },
                 onSkip: {
                     if session.status == .skipped {
                         viewModel.sessionViewModel.resumeSession(session)
@@ -243,8 +247,24 @@ extension ContentView {
             },
             onAdjustStartTime: { adjustment in
                 handleStartTimeAdjustment(for: session, adjustment: adjustment)
-            }
+            },
+            onMarkDone: { markDoneV2(session) }
         )
+    }
+
+    // MARK: Mark done
+
+    /// Done for today whatever the timer says: a 10-minute goal finished in 7 still counts.
+    /// Stops the timer first if this goal is running, so the time is kept.
+    func markDoneV2(_ session: GoalSession) {
+        if timerManager?.activeSession?.id == session.id { handleTimerToggle(for: session) }
+        withAnimation { timerManager?.markGoalAsDone(session: session, day: session.day ?? day, context: modelContext) }
+    }
+
+    /// Takes back a "mark as done"; time logged stays.
+    func markNotDoneV2(_ session: GoalSession) {
+        withAnimation { session.markedComplete = false }
+        modelContext.safeSave()
     }
 
     func sessionCompleteV2(_ data: CelebrationData) -> some View {
