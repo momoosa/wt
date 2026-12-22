@@ -57,7 +57,10 @@ extension ContentView {
             onMarkNotDone: { session in markNotDoneV2(session) },
             onOpenRecap: { v2.showRecap = true },
             onCloseRecap: { withAnimation { v2.bannerVisible = false } },
-            zoomNamespace: animation
+            zoomNamespace: animation,
+            stateKey: todayStateKey,
+            scrollTarget: navigation.todayScrollTarget,
+            onScrolled: { navigation.todayScrollTarget = nil }
         )
         .navigationDestination(item: $navigation.selectedSession) { session in
             v2GoalDetail(session, onAllDetails: { v2.classicDetail = session })
@@ -89,6 +92,18 @@ extension ContentView {
                   let session = cachedFilteredSessions.first(where: { $0.id == id }) else { return }
             CompletionIsland.shared.targetReached(session)
         }
+    }
+
+    /// Read here, where the view is always on screen, so a skip or "mark as done" made on a
+    /// goal's screen redraws Today underneath it.
+    var todayStateKey: Int {
+        var hasher = Hasher()
+        for session in cachedFilteredSessions {
+            hasher.combine(session.id)
+            hasher.combine(session.status.rawValue)
+            hasher.combine(session.markedComplete)
+        }
+        return hasher.finalize()
     }
 
     var goalsTabV2Content: some View {

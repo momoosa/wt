@@ -33,6 +33,9 @@ class NavigationState {
     // MARK: - Sheet Presentation
     var showPlannerSheet = false
     var showNowPlaying = false
+    /// A goal to bring into view on Today before its screen opens (from a widget or link),
+    /// so the zoom has its card to come from and to go back to.
+    var todayScrollTarget: UUID?
     var showAllGoals = false
     var showSettings = false
     var showDayOverview = false

@@ -71,8 +71,20 @@ extension ContentView {
     
     private func show(_ session: GoalSession) {
         navigation.showNowPlaying = false
+        let wasHome = navigation.selectedTab == .home
         navigation.selectedTab = .home
-        navigation.selectedSession = session
+        guard useV2Design, cachedFilteredSessions.contains(where: { $0.id == session.id }) else {
+            navigation.selectedSession = session
+            return
+        }
+        // Back to Today first, scroll its card into view, then open it: the screen zooms out
+        // of the card and back into it, instead of from somewhere off screen.
+        navigation.selectedSession = nil
+        navigation.todayScrollTarget = session.id
+        Task { @MainActor in
+            try? await Task.sleep(for: .milliseconds(wasHome ? 400 : 600))
+            navigation.selectedSession = session
+        }
     }
     
     func handleDeepLink(sessionID: String?) {

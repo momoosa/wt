@@ -34,6 +34,13 @@ struct TodayV3View: View {
     var onCloseRecap: () -> Void = {}
     /// Shared namespace for the card → detail zoom transition.
     var zoomNamespace: Namespace.ID? = nil
+    /// Changes when any session is skipped, brought back or marked done. Today can sit under
+    /// a goal's screen when that happens and not hear of it until the next minute's tick;
+    /// a new value here redraws it straight away.
+    var stateKey: Int = 0
+    /// Scroll this goal's card into view (then cleared through `onScrolled`).
+    var scrollTarget: UUID? = nil
+    var onScrolled: () -> Void = {}
 
     @State private var dayStrip = DayStripModel()
     @State private var momentStore = MomentStore.shared
@@ -47,6 +54,7 @@ struct TodayV3View: View {
 
     var body: some View {
         TimelineView(.periodic(from: .now, by: 60)) { timeline in
+            let _ = stateKey
             let now = timeline.date
             // One pass per render: every goal's history is scanned once, then reused.
             let snap = TodaySnapshot(sessions: sessions, now: now, dayStrip: dayStrip,
@@ -94,6 +102,7 @@ struct TodayV3View: View {
                             }
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
                             .sectionAnchor(TodaySection.now, in: $sectionY)
+                            .id(hero.id)
                     }
 
                     if snap.ranked.count > 1 {
@@ -223,6 +232,15 @@ struct TodayV3View: View {
                 .animation(.spring(response: 0.45, dampingFraction: 0.86), value: snap.openIDs)
             }
             .sectionPills(sections, positions: sectionY, proxy: proxy)
+            .onChange(of: scrollTarget, initial: true) { _, id in
+                guard let id else { return }
+                // A skipped goal past the first three is folded away: open the list first.
+                if let i = snap.skipped.firstIndex(where: { $0.id == id }), i >= 3 { showAllSkipped = true }
+                Task { @MainActor in
+                    withAnimation(.smooth(duration: 0.35)) { proxy.scrollTo(id, anchor: .center) }
+                    onScrolled()
+                }
+            }
             .onScrollPhaseChange { _, phase in
                 if scrollState.isScrolling != phase.isScrolling { scrollState.isScrolling = phase.isScrolling }
             }
