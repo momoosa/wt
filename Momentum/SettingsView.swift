@@ -54,6 +54,18 @@ struct SettingsView: View {
                     Text("Design")
                 }
 
+                if useV2Design {
+                    Section {
+                        NavigationLink {
+                            PlacesView()
+                        } label: {
+                            Label("Places", systemImage: "mappin.and.ellipse")
+                        }
+                    } footer: {
+                        Text("Home, work and the gym, for moments like “at home”.")
+                    }
+                }
+
                 
                 Section {
                     Button {

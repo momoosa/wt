@@ -171,6 +171,13 @@ public struct ToggleTimerIntent: AppIntent {
 
 }
 
+#if os(iOS)
+/// The widget's play button. As a Live Activity intent it runs in the app's process (iOS
+/// launches it in the background if needed), not the widget's: only the app may start the
+/// Live Activity, and the running app hears of the start at once instead of on next open.
+extension ToggleTimerIntent: LiveActivityIntent {}
+#endif
+
 /// App Intent to start a timer for a goal session
 public struct StartSessionTimerIntent: AppIntent {
     public static let title: LocalizedStringResource = "Start Timer"

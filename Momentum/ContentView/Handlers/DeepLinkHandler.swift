@@ -40,7 +40,8 @@ extension ContentView {
             guard let session = sessions.first(where: { $0.goal?.id.uuidString == id }) else { return }
             show(session)
         case .session(let id):
-            guard let session = sessions.first(where: { $0.id.uuidString == id }) else { return }
+            // The widget links a goal by its ID when it had no session for it yet.
+            guard let session = DeepLinkLookup.session(id, in: Array(sessions)) else { return }
             show(session)
         case .start(let id):
             guard let session = sessions.first(where: { $0.goal?.id.uuidString == id }) else { return }
@@ -100,5 +101,13 @@ extension ContentView {
         // Open the session detail using selectedSession which triggers NavigationLink
         navigation.selectedSession = session
         
+    }
+}
+
+enum DeepLinkLookup {
+    /// A session link's session, or, since the widget links a goal by its ID when it had no
+    /// session for it yet, that goal's session.
+    static func session(_ id: String, in sessions: [GoalSession]) -> GoalSession? {
+        sessions.first { $0.id.uuidString == id } ?? sessions.first { $0.goal?.id.uuidString == id }
     }
 }

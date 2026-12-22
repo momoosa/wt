@@ -13,8 +13,7 @@ import UserNotifications
 
 struct PlacesView: View {
     @State private var store = PlaceStore.shared
-    @State private var busy: MomentPlace?
-    @State private var failed = false
+    @State private var setting: MomentPlace?
 
     var body: some View {
         Form {
@@ -34,30 +33,17 @@ struct PlacesView: View {
                         })) {
                             ForEach(PlaceStore.radii, id: \.self) { Text("\(Int($0)) m").tag($0) }
                         }
-                        Button("Move it to where I am") { Task { await setHere(kind, radius: place.radius) } }
-                            .disabled(busy != nil)
+                        Button("Change \(kind.displayName.lowercased())…") { setting = kind }
                         Button("Remove", role: .destructive) { store.set(kind, nil) }
                     } else {
-                        Button {
-                            Task { await setHere(kind, radius: kind == .work ? 200 : 100) }
-                        } label: {
-                            HStack {
-                                Text("I'm at \(kind == .home ? "home" : kind == .work ? "work" : "the gym") now")
-                                if busy == kind { Spacer(); ProgressView() }
-                            }
-                        }
-                        .disabled(busy != nil)
+                        Button("Set \(kind.displayName.lowercased())…") { setting = kind }
                     }
                 }
             }
         }
         .glowForm()
         .navigationTitle("Places")
-        .alert("Couldn't find where you are", isPresented: $failed) {
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text("Check that Momentum can use your location in Settings, then try again.")
-        }
+        .sheet(item: $setting) { kind in PlaceSetupSheet(kind: kind) }
     }
 
     private var nowText: String {
@@ -68,14 +54,6 @@ struct PlacesView: View {
         }
     }
 
-    private func setHere(_ kind: MomentPlace, radius: Double) async {
-        busy = kind
-        defer { busy = nil }
-        guard let location = await PlaceMonitor.shared.currentLocation() else { failed = true; return }
-        store.set(kind, SavedPlace(latitude: location.coordinate.latitude, longitude: location.coordinate.longitude, radius: radius))
-        // You're standing in it.
-        store.entered(kind)
-    }
 }
 
 /// Arriving at a place with a moment for it: one quiet nudge naming the goal that fits.

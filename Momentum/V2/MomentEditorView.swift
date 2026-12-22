@@ -136,9 +136,12 @@ private struct ConditionRow: View {
     var body: some View {
         switch condition {
         case .place(let p):
-            Picker(selection: Binding(get: { p }, set: { condition = .place($0) })) {
-                ForEach(MomentPlace.allCases, id: \.self) { Text($0.displayName).tag($0) }
-            } label: { Label("Place", systemImage: condition.symbol) }
+            VStack(alignment: .leading, spacing: 6) {
+                Picker(selection: Binding(get: { p }, set: { condition = .place($0) })) {
+                    ForEach(MomentPlace.allCases, id: \.self) { Text($0.displayName).tag($0) }
+                } label: { Label("Place", systemImage: condition.symbol) }
+                UnsetPlacesNote(places: [p])
+            }
 
         case .timeWindow(let start, let end, let days):
             VStack(alignment: .leading) {

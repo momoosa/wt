@@ -245,13 +245,19 @@ struct Provider: AppIntentTimelineProvider {
             timerStart = Date(timeIntervalSince1970: start)
             if let base = timer?.elapsed { elapsed = base }
         }
-        return WidgetItem(
+        var item = WidgetItem(
             id: session?.id ?? goal.id, dayID: dayID, title: session?.title ?? goal.title,
             theme: theme, symbol: symbol, line: line, fraction: fraction, isTick: isTick, isBehind: isBehind,
             isTimerActive: isActive, timerStartDate: timerStart, elapsedTime: elapsed,
             // Ticks, read-only Health goals and goals without a session yet open the app.
             opensApp: session == nil || isTick || readOnlyHealth
         )
+        // No session yet: play asks the app to start the goal (it makes today's session),
+        // rather than opening a goal link that has no session to match.
+        if session == nil, !isTick, !readOnlyHealth {
+            item.startURL = URL(string: "momentum://start/\(goal.id.uuidString)")
+        }
+        return item
     }
 
     @MainActor

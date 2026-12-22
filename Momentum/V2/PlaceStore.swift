@@ -60,11 +60,16 @@ final class PlaceStore {
 
     // MARK: Setting places
 
+    /// Moving a place forgets whether you were inside it: that was the old spot. iOS and a
+    /// fresh fix then say whether you're inside the new one ("I'm at home now" says so itself).
     func set(_ kind: MomentPlace, _ place: SavedPlace?) {
+        let moved = Self.isMove(from: places[kind], to: place)
         places[kind] = place
-        if place == nil { inside.remove(kind) }
+        inside.remove(kind)
+        if moved { forgetStarts(at: kind) }
         save()
         PlaceMonitor.shared.sync()
+        PlaceMonitor.shared.refresh()
     }
 
     func entered(_ kind: MomentPlace) { inside.insert(kind); saveInside() }
@@ -79,6 +84,26 @@ final class PlaceStore {
         list.append(place.rawValue)
         starts[goalID.uuidString] = Array(list.suffix(20))
         UserDefaults.v2.set(starts, forKey: Self.startsKey)
+    }
+
+    /// Starts noted at a place's old spot say nothing about the new one, so "Usually at home"
+    /// is learned again from scratch.
+    private func forgetStarts(at kind: MomentPlace) {
+        starts = Self.starts(starts, forgetting: kind)
+        UserDefaults.v2.set(starts, forKey: Self.startsKey)
+    }
+
+    nonisolated static func starts(_ starts: [String: [String]], forgetting kind: MomentPlace) -> [String: [String]] {
+        starts.mapValues { $0.filter { $0 != kind.rawValue } }.filter { !$0.value.isEmpty }
+    }
+
+    /// Whether setting a place is a move. A new size, or a nudge under 50 m, isn't: what was
+    /// learned there still holds. Setting one for the first time isn't either.
+    nonisolated static func isMove(from old: SavedPlace?, to new: SavedPlace?) -> Bool {
+        guard let old else { return false }
+        guard let new else { return true }
+        return CLLocation(latitude: old.latitude, longitude: old.longitude)
+            .distance(from: CLLocation(latitude: new.latitude, longitude: new.longitude)) > 50
     }
 
     /// The places a goal's recent starts were at, oldest first.
@@ -191,7 +216,7 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         guard !PlaceStore.shared.places.isEmpty,
               [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return }
         Task {
-            guard let location = await nextFix() else { return }
+            guard let location = await fixWithin(seconds: 15) else { return }
             for kind in PlaceStore.inside(location, of: PlaceStore.shared.places).symmetricDifference(PlaceStore.shared.inside) {
                 if PlaceStore.inside(location, of: PlaceStore.shared.places).contains(kind) {
                     PlaceStore.shared.entered(kind)
@@ -212,8 +237,20 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
             for _ in 0..<60 where manager.authorizationStatus == .notDetermined { try? await Task.sleep(for: .milliseconds(500)) }
         }
         guard [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return nil }
-        let location = await nextFix()
+        let location = await fixWithin(seconds: 15)
         if manager.authorizationStatus == .authorizedWhenInUse { manager.requestAlwaysAuthorization() }
+        return location
+    }
+
+    /// The next fix, or nil if none comes in time. On a timeout everyone waiting is told nil,
+    /// so a request that never hears back can't leave "I'm at home now" spinning for good.
+    private func fixWithin(seconds: Double) async -> CLLocation? {
+        let timeout = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(seconds))
+            if !Task.isCancelled { self.deliver(nil) }
+        }
+        let location = await nextFix()
+        timeout.cancel()
         return location
     }
 

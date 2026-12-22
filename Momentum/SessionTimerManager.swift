@@ -857,6 +857,21 @@ public final class SessionTimerManager {
         // End any existing activity
         endLiveActivity()
         
+        // The widget's play button and Control Center start their own Live Activity before
+        // the app hears of the start. Take that one over instead of adding a second, and end
+        // any left over from another session.
+        let running = Activity<MomentumWidgetAttributes>.activities.filter { $0.activityState == .active }
+        let adopt = LiveActivityPick.adopt(sessionID: session.id.uuidString, among: running.map(\.attributes.sessionID))
+        for (index, activity) in running.enumerated() where index != adopt {
+            Task { await activity.end(nil, dismissalPolicy: .immediate) }
+        }
+        if let adopt {
+            liveActivity = running[adopt]
+            AppLogger.sessionTimer.info("Live Activity taken over: \(session.title)")
+            updateFromActiveSession()
+            return
+        }
+        
         let theme = session.goal?.resolvedTheme ?? ThemeStore.defaultPreset
         let attributes = MomentumWidgetAttributes(
             sessionID: session.id.uuidString,
@@ -986,5 +1001,12 @@ extension Color {
         #else
         return "#000000"
         #endif
+    }
+}
+
+/// Which running Live Activity the app should take over for a session: the first one for it.
+enum LiveActivityPick {
+    static func adopt(sessionID: String, among running: [String]) -> Int? {
+        running.firstIndex(of: sessionID)
     }
 }

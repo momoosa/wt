@@ -509,10 +509,13 @@ private struct StickerEditor: View {
     private var options: some View {
         switch condition.type {
         case .place:
-            HStack(spacing: 6) {
-                ForEach(MomentPlace.allCases, id: \.self) { p in
-                    Opt(title: p.displayName, on: condition.places.contains(p)) { BuilderCondition.toggle(p, in: &condition.places) }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 6) {
+                    ForEach(MomentPlace.allCases, id: \.self) { p in
+                        Opt(title: p.displayName, on: condition.places.contains(p)) { BuilderCondition.toggle(p, in: &condition.places) }
+                    }
                 }
+                UnsetPlacesNote(places: condition.places)
             }
         case .weather:
             HStack(spacing: 6) {
