@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import StoreKit
 import MomentumKit
 
 /// What today added up to. Worked out once per Today render from the done sessions and
@@ -134,6 +135,8 @@ struct DayDoneCard: View {
     var onPlay: (GoalSession) -> Void = { _ in }
     var onOpen: (GoalSession) -> Void = { _ in }
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.scenePhase) private var scenePhase
     @State private var appeared = false
 
     var body: some View {
@@ -163,6 +166,15 @@ struct DayDoneCard: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .glowCard(radius: 24)
         .onAppear { appeared = true }
+        // A finished day is a good moment to ask for a rating (RatingPrompt decides how often).
+        // After the celebration has landed, and only if the card is still on screen.
+        .task {
+            guard RatingPrompt.dayDone() else { return }
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, scenePhase == .active else { return }
+            RatingPrompt.markAsked()
+            requestReview()
+        }
     }
 
     // MARK: Header

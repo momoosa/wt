@@ -72,3 +72,19 @@ struct TargetAlertTests {
         #expect(!V2Notifications.goalDoneEnabled(for: read))             // the switch in Me silences all
     }
 }
+
+@Suite("Day done — rating prompt")
+struct RatingPromptTests {
+    private let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+    @Test func asksOnTheThirdDayOncePerVersion() {
+        var s = RatingPrompt.State(dayDoneDays: ["a", "b"])
+        #expect(!RatingPrompt.shouldAsk(s, version: "2.0", now: now))
+        s.dayDoneDays.insert("c")
+        #expect(RatingPrompt.shouldAsk(s, version: "2.0", now: now))
+        s.askedVersion = "2.0"; s.askedAt = now
+        #expect(!RatingPrompt.shouldAsk(s, version: "2.0", now: now.addingTimeInterval(200 * 86_400)))
+        #expect(!RatingPrompt.shouldAsk(s, version: "2.1", now: now.addingTimeInterval(30 * 86_400)))
+        #expect(RatingPrompt.shouldAsk(s, version: "2.1", now: now.addingTimeInterval(121 * 86_400)))
+    }
+}
