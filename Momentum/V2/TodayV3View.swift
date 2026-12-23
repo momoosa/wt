@@ -48,6 +48,8 @@ struct TodayV3View: View {
     @State private var finishBy = FinishByStore.shared
     @State private var scrollState = TodayScrollState()
     @State private var showAllSkipped = false
+    /// "Change home…" from the top card's reason.
+    @State private var placeToSet: MomentPlace?
     @Environment(\.scenePhase) private var scenePhase
     /// Where each section starts, in content coordinates.
     @State private var sectionY: [TodaySection: CGFloat] = [:]
@@ -84,6 +86,7 @@ struct TodayV3View: View {
                     if snap.isDayDone {
                         DayDoneCard(stats: DayDoneStats(done: snap.done, all: sessions, now: now),
                                     headStarts: HeadStart.pick(snap),
+                                    tomorrow: TomorrowPreview.line(sessions: sessions, status: snap.status, now: now),
                                     isRunning: { $0 == activeSessionID },
                                     onPlay: onPlay, onOpen: onOpen)
                             .transition(.scale(scale: 0.96).combined(with: .opacity))
@@ -92,6 +95,9 @@ struct TodayV3View: View {
                     if let hero = snap.ranked.first {
                         HeroCard(session: hero, status: snap.status[hero.id], isRunning: hero.id == activeSessionID,
                                  promise: finishBy.promise(for: hero.goal?.id, now: now),
+                                 reason: snap.rankReasons[hero.id],
+                                 canSetAside: hero.id != activeSessionID,
+                                 onChangePlace: { placeToSet = $0 },
                                  onFinishBy: finishBy.current == nil ? { onFinishBy(hero) } : nil,
                                  onPlay: { onPlay(hero) })
                             .glowZoomSource(id: hero.id, in: zoomNamespace, radius: 24)
@@ -109,6 +115,7 @@ struct TodayV3View: View {
                         HStack(alignment: .top, spacing: 12) {
                             ForEach(Array(snap.ranked.dropFirst().enumerated()), id: \.element.id) { offset, session in
                                 CompactCard(session: session, status: snap.status[session.id], rank: offset + 2,
+                                            reason: snap.rankReasons[session.id],
                                             isRunning: session.id == activeSessionID,
                                             onPlay: { onPlay(session) })
                                     .glowZoomSource(id: session.id, in: zoomNamespace, radius: 18)
@@ -275,6 +282,7 @@ struct TodayV3View: View {
         .onChange(of: scenePhase) { _, phase in
             if phase == .active { dayStrip.load() }
         }
+        .sheet(item: $placeToSet) { PlaceSetupSheet(kind: $0) }
         .navigationBarTitleDisplayMode(.large)
         .toolbar {
             ToolbarItem(placement: .topBarTrailing) {
@@ -389,6 +397,8 @@ struct TodaySnapshot {
     /// When nothing fits now: the first goal coming back, and when.
     var nextUp: (title: String, reason: String?)?
     var activeMomentName: String?
+    /// Why each of the top three is there (README §6: never a mystery).
+    var rankReasons: [UUID: RankReason] = [:]
     var openIDs: [UUID] = []
     /// Ticking-over goals with no moment right now, and resting goals (README §18.6).
     /// Ticking-over goals held back until one of their moments fits.
@@ -488,6 +498,17 @@ struct TodaySnapshot {
         for session in behind.dropFirst(FocusPlanner.maxCatchUpBadges) { status[session.id]?.isBehind = false }
 
         ranked = Array(ordered.filter { slots[$0.id]?.fitsNow ?? true }.prefix(3))
+        let wind = WindDownManager.shared
+        let resting = wind.isResting(now)
+        for session in ranked {
+            guard let goal = session.goal else { continue }
+            rankReasons[session.id] = RankReason.top(
+                goalID: goal.id, theme: goal.glowTheme.momentTheme, kind: status[session.id]?.kind,
+                isBehind: status[session.id]?.isBehind == true, moments: moments.filter(\.isEnabled), context: context,
+                usualTime: LearnedPatterns.shared.usualTime(for: goal, now: now),
+                usualPlace: PlaceStore.shared.usualPlace(for: goal.id),
+                screenFreeWindDown: resting && wind.settings.screenFreeGoalIDs.contains(goal.id))
+        }
         let top = Set(ranked.map(\.id))
         waiting = ordered.filter { !top.contains($0.id) }
 
@@ -652,6 +673,9 @@ private struct HeroCard: View {
     let status: GoalCardStatus?
     let isRunning: Bool
     var promise: FinishBy?
+    var reason: RankReason?
+    var canSetAside = true
+    var onChangePlace: (MomentPlace) -> Void = { _ in }
     /// nil while another goal has the deadline.
     var onFinishBy: (() -> Void)?
     let onPlay: () -> Void
@@ -693,11 +717,10 @@ private struct HeroCard: View {
                         }
                         .buttonStyle(.plain)
                     }
-                    let learned = session.goal.flatMap { LearnedPatterns.shared.reason(for: $0) }
-                    if let learned {
-                        GlowChip(text: learned, systemImage: "clock.arrow.circlepath", foreground: theme.ink, background: .white.opacity(0.35))
+                    if let reason {
+                        reasonMenu(reason, ink: theme.ink)
                     }
-                    ForEach(session.v2ReasonChips.prefix(learned == nil ? 2 : 1), id: \.self) {
+                    ForEach(session.v2ReasonChips.prefix(reason == nil ? 2 : 1), id: \.self) {
                         GlowChip(text: $0, foreground: theme.ink, background: .white.opacity(0.35))
                     }
                 }
@@ -767,6 +790,27 @@ private struct HeroCard: View {
     private static func isCounter(_ kind: TargetKind) -> Bool {
         if case .countPerDay = kind { true } else { false }
     }
+
+    /// Why it's first, and what to do when that's wrong.
+    private func reasonMenu(_ reason: RankReason, ink: Color) -> some View {
+        Menu {
+            Section(reason.detail) {
+                if let place = reason.place {
+                    let at = MomentWords.place(place, first: true)
+                    Button("I'm not \(at)", systemImage: "location.slash") {
+                        withAnimation { PlaceStore.shared.left(place) }
+                    }
+                    Button("Change \(place.rawValue)…", systemImage: "mappin.and.ellipse") { onChangePlace(place) }
+                }
+            }
+            if canSetAside, let goal = session.goal {
+                LaterMenuItems(goalID: goal.id)
+            }
+        } label: {
+            GlowChip(text: reason.text, systemImage: reason.symbol, foreground: ink, background: .white.opacity(0.35))
+        }
+        .accessibilityLabel("Why it's first: \(reason.text)")
+    }
 }
 
 /// Critical fixed-time goals (scenario 9) — same badge as the editor's preview card.
@@ -784,6 +828,7 @@ private struct CompactCard: View {
     let session: GoalSession
     let status: GoalCardStatus?
     let rank: Int
+    var reason: RankReason?
     let isRunning: Bool
     let onPlay: () -> Void
 
@@ -810,7 +855,7 @@ private struct CompactCard: View {
                 .lineLimit(2)
                 .minimumScaleFactor(0.85)
 
-            if let reason = session.v2Reason {
+            if let reason = reason?.text ?? session.v2Reason {
                 Text(reason)
                     .font(Glow.body(11.5))
                     .foregroundStyle(theme.ink.opacity(0.75))

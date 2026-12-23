@@ -128,6 +128,8 @@ private func uniqueGoals(_ sessions: [GoalSession]) -> [Goal] {
 struct DayDoneCard: View {
     let stats: DayDoneStats
     var headStarts: [HeadStart] = []
+    /// "Tomorrow: Reading 07:30 · Run 18:00".
+    var tomorrow: String?
     var isRunning: (UUID) -> Bool = { _ in false }
     var onPlay: (GoalSession) -> Void = { _ in }
     var onOpen: (GoalSession) -> Void = { _ in }
@@ -143,6 +145,12 @@ struct DayDoneCard: View {
                 tile(value: "\(stats.streak)", label: stats.streak == 1 ? "day in a row" : "days in a row")
             }
             weekStrip
+            if let tomorrow {
+                Label(tomorrow, systemImage: "sunrise")
+                    .font(Glow.body(13, weight: .semibold))
+                    .foregroundStyle(Glow.ink)
+                    .lineLimit(2)
+            }
             if headStarts.isEmpty {
                 Text("Anything more is a bonus. Start any goal below to keep going.")
                     .font(Glow.body(12.5))

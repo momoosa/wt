@@ -142,15 +142,18 @@ struct Provider: AppIntentTimelineProvider {
         let sessionID: String
         let startDate: Double
         let elapsed: Double
+        var isPaused = false
     }
 
+    /// The running or paused session, as the app and the intents leave it.
     private func readActiveTimer() -> ActiveTimerInfo? {
-        let defaults = UserDefaults(suiteName: appGroupIdentifier)
-        guard let id = defaults?.string(forKey: "ActiveSessionIDV1"), !id.isEmpty else { return nil }
+        guard let store = SessionTimerStore(defaults: UserDefaults(suiteName: appGroupIdentifier)),
+              let id = store.currentSessionID, !id.isEmpty else { return nil }
         return ActiveTimerInfo(
             sessionID: id,
-            startDate: defaults?.double(forKey: "ActiveSessionStartDateV1") ?? 0,
-            elapsed: defaults?.double(forKey: "ActiveSessionElapsedTimeV1") ?? 0
+            startDate: store.isPaused ? 0 : (store.startedAt?.timeIntervalSince1970 ?? 0),
+            elapsed: store.elapsed,
+            isPaused: store.isPaused
         )
     }
 
@@ -240,11 +243,14 @@ struct Provider: AppIntentTimelineProvider {
             && !(goal.healthKitMetric?.supportsWrite ?? true)
         var timerStart: Date? = nil
         var elapsed = session?.elapsedTime ?? 0
-        let isActive = session != nil && timer?.sessionID == session?.id.uuidString
+        let isCurrent = session != nil && timer?.sessionID == session?.id.uuidString
+        let isPaused = isCurrent && timer?.isPaused == true
+        let isActive = isCurrent && !isPaused
         if isActive, let start = timer?.startDate, start > 0 {
             timerStart = Date(timeIntervalSince1970: start)
             if let base = timer?.elapsed { elapsed = base }
         }
+        if isPaused, let base = timer?.elapsed { elapsed = base }
         var item = WidgetItem(
             id: session?.id ?? goal.id, dayID: dayID, title: session?.title ?? goal.title,
             theme: theme, symbol: symbol, line: line, fraction: fraction, isTick: isTick, isBehind: isBehind,
@@ -252,6 +258,7 @@ struct Provider: AppIntentTimelineProvider {
             // Ticks, read-only Health goals and goals without a session yet open the app.
             opensApp: session == nil || isTick || readOnlyHealth
         )
+        item.isPaused = isPaused
         // No session yet: play asks the app to start the goal (it makes today's session),
         // rather than opening a goal link that has no session to match.
         if session == nil, !isTick, !readOnlyHealth {
@@ -294,6 +301,9 @@ struct WidgetItem: Identifiable {
     var finishBy: Date?
     var isUrgent = false
     var startURL: URL?
+    /// Started, then paused: play resumes, and stop sits beside it.
+    var isPaused = false
+    var isCurrent: Bool { isTimerActive || isPaused }
 
     var url: URL { URL(string: "momentum://goal/\(id.uuidString)")! }
 }
@@ -356,7 +366,7 @@ struct WidgetPlayButton: View {
     var size: CGFloat = 36
 
     private var symbol: String {
-        item.isTick ? "checkmark" : (item.isTimerActive ? "pause.fill" : "play.fill")
+        item.isTick ? "checkmark" : (item.isTimerActive ? "pause.fill" : "play.fill")   // paused: play resumes
     }
 
     private var face: some View {
@@ -385,12 +395,37 @@ struct WidgetPlayButton: View {
     }
 
     var body: some View {
-        if item.opensApp {
+        if item.isCurrent {
+            // Pauses and resumes; the stop button beside it ends the run.
+            Button(intent: PauseResumeTimerIntent(sessionID: item.id.uuidString, dayID: item.dayID)) { face }
+                .buttonStyle(.plain)
+                .accessibilityLabel(item.isPaused ? "Resume \(item.title)" : "Pause \(item.title)")
+        } else if item.opensApp {
             Link(destination: item.startURL ?? item.url) { face }
         } else {
             Button(intent: ToggleTimerIntent(sessionID: item.id.uuidString, dayID: item.dayID)) { face }
                 .buttonStyle(.plain)
         }
+    }
+}
+
+/// Ends the running or paused session; shown beside its pause button.
+struct WidgetStopButton: View {
+    let item: WidgetItem
+    var size: CGFloat = 28
+    /// On the hero's gradient, or on a plain card.
+    var onGradient = true
+
+    var body: some View {
+        Button(intent: StopTimerIntent(sessionID: item.id.uuidString, dayID: item.dayID)) {
+            Image(systemName: "stop.fill")
+                .font(.system(size: size * 0.34, weight: .black))
+                .foregroundStyle(item.theme.ink)
+                .frame(width: size, height: size)
+                .background(onGradient ? Color.white.opacity(0.55) : item.theme.tint, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel("Stop \(item.title)")
     }
 }
 
@@ -409,6 +444,9 @@ struct WidgetLine: View {
         if item.isTimerActive, let start = item.timerStartDate {
             Text(timerInterval: start.addingTimeInterval(-item.elapsedTime)...Date.distantFuture, countsDown: false)
                 .font(font).monospacedDigit()
+        } else if item.isPaused {
+            Text("Paused · \(Duration.seconds(item.elapsedTime).formatted(.time(pattern: item.elapsedTime >= 3600 ? .hourMinuteSecond : .minuteSecond)))")
+                .font(font).monospacedDigit().lineLimit(1)
         } else if let deadline = item.finishBy {
             HStack(spacing: 3) {
                 Image(systemName: "flag.checkered").imageScale(.small)
@@ -463,6 +501,7 @@ struct WidgetHero: View {
                 WidgetLine(item: item, font: Glow.body(11.5, weight: .heavy), onGradient: true)
                     .minimumScaleFactor(0.8)
                 Spacer(minLength: 0)
+                if item.isCurrent { WidgetStopButton(item: item, size: playSize * 0.74) }
                 WidgetPlayButton(item: item, style: .solid, size: playSize)
             }
         }
@@ -501,6 +540,7 @@ struct WidgetRow: View {
                 }
             }
             Spacer(minLength: 2)
+            if item.isCurrent && !compact { WidgetStopButton(item: item, size: 28, onGradient: false) }
             WidgetPlayButton(item: item, style: .gradient, size: compact ? (titleLines > 1 ? 30 : 28) : 34)
         }
         .padding(.leading, compact ? 11 : 11)

@@ -25,6 +25,8 @@ struct GoalDetailV2View: View {
     var onSkip: () -> Void
     var onEdit: () -> Void
     var onAllDetails: () -> Void
+    /// Whether Today's list was given this session (a Focus filter or a missing session leaves it out).
+    var isOnTodayList = true
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
@@ -34,6 +36,7 @@ struct GoalDetailV2View: View {
     @State private var moments = MomentStore.shared
     @State private var dismissedInsight = false
     @State private var acceptedInsight = false
+    @State private var rethinkingSkips = false
 
     private var theme: GlowTheme { goal.glowTheme }
     private var pace: WeeklyPace { goal.weeklyPace() }
@@ -80,6 +83,14 @@ struct GoalDetailV2View: View {
                 Text(remainingLine)
                     .font(Glow.body(13))
                     .foregroundStyle(Glow.inkSoft)
+                if let absence = TodayAbsence.reason(goal: goal, session: session, isOnTodayList: isOnTodayList) {
+                    Label("Not on Today: \(absence)", systemImage: "eye.slash")
+                        .font(Glow.body(13, weight: .bold))
+                        .foregroundStyle(Glow.inkSoft)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(14)
+                        .glowCard()
+                }
 
                 if let insight, !dismissedInsight {
                     InsightCardV2(insight: insight, accepted: acceptedInsight,
@@ -103,6 +114,9 @@ struct GoalDetailV2View: View {
                     unlocksRow
                 }
 
+                #if DEBUG
+                GoalDataDebugCard(goal: goal, session: session)
+                #endif
                 Button("All details", action: onAllDetails)
                     .font(Glow.body(14, weight: .bold))
                     .foregroundStyle(Glow.inkSoft)
@@ -143,6 +157,17 @@ struct GoalDetailV2View: View {
             }
             .presentationDetents([.height(390)])
             .presentationDragIndicator(.visible)
+        }
+        .confirmationDialog("What would help with “\(goal.title)”?", isPresented: $rethinkingSkips, titleVisibility: .visible) {
+            Button("Change when it comes up") {
+                withAnimation { acceptedInsight = true }
+                onEdit()
+            }
+            Button("Keep it ticking over") { setFocus(.tickingOver) }
+            Button("Rest it for now") { setFocus(.resting) }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Ticking over offers it only when one of its moments fits, with no weekly target. Resting takes it off Today; its history is kept.")
         }
         .confirmationDialog("Delete “\(goal.title)”?", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("Delete goal and its history", role: .destructive, action: delete)
@@ -352,7 +377,9 @@ struct GoalDetailV2View: View {
             }
             return hist.map { SessionSample(start: $0.startDate, minutes: $0.duration / 60, completed: s.hasMetDailyTarget) }
         }
+        if let k = skippedInsight { return k }
         if let s = shorterAmountInsight { return s }
+        if let l = longerAmountInsight { return l }
         if let t = InsightEngine.timeOfDayInsight(goalTitle: goal.title, samples: samples) { return t }
 
         let policy = NotificationPolicy(budget: V2Settings.budget)
@@ -385,6 +412,30 @@ struct GoalDetailV2View: View {
                                                   markedShortMinutes: minutes, routineMinutes: routineMinutes)
     }
 
+    /// Skipped on many of the last 10 days it was planned. Only for focus goals: one already
+    /// ticking over or resting has had this conversation.
+    private var skippedInsight: Insight? {
+        guard goal.focusState == .focus else { return nil }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let cutoff = calendar.date(byAdding: .day, value: -10, to: today) ?? today
+        let recent = (goal.goalSessions ?? []).filter { s in s.day.map { $0.startDate >= cutoff && $0.startDate < today } ?? false }
+        return InsightEngine.skippedInsight(goalTitle: goal.title, skipped: recent.filter { $0.status == .skipped }.count,
+                                            planned: recent.count)
+    }
+
+    /// Gone well past the amount on most of the last 14 days (today not counted).
+    private var longerAmountInsight: Insight? {
+        guard let amount = dailyAmount else { return nil }
+        let calendar = Calendar.current
+        let today = calendar.startOfDay(for: .now)
+        let cutoff = calendar.date(byAdding: .day, value: -14, to: today) ?? today
+        let minutes = (goal.goalSessions ?? [])
+            .filter { s in s.day.map { $0.startDate >= cutoff && $0.startDate < today } ?? false }
+            .map { $0.elapsedTime / 60 }
+        return InsightEngine.longerAmountInsight(goalTitle: goal.title, amount: amount, dayMinutes: minutes)
+    }
+
     /// The routine's length when every step is timed; nil with counted steps (no fixed length).
     private var routineMinutes: Int? {
         let items = GoalEditorV2Saver.draft(for: goal, moments: moments.moments).items
@@ -403,6 +454,11 @@ struct GoalDetailV2View: View {
                 .reduce(0.0) { $0 + $1.elapsedTime }
             return Int(total / 60)
         }
+    }
+
+    private func setFocus(_ state: GoalFocus) {
+        FocusStore.shared.set(state, for: goal.id, seed: allGoals.filter { $0.status == .active })
+        withAnimation { acceptedInsight = true }
     }
 
     private func apply(_ insight: Insight) {
@@ -427,6 +483,10 @@ struct GoalDetailV2View: View {
             _ = GoalEditorV2Saver.save(draft, to: goal, isNew: false, context: modelContext, allGoals: allGoals)
         case .pauseNudges:
             V2Settings.silence(goalID: goal.id, until: .now.addingTimeInterval(7 * 86_400))
+        case .rethinkSkipped:
+            // The choice is made in the dialog; the card stays until then.
+            rethinkingSkips = true
+            return
         }
         withAnimation { acceptedInsight = true }
     }
@@ -436,18 +496,23 @@ struct GoalDetailV2View: View {
     private var weekBars: some View {
         let cal = Calendar.current
         let week = cal.dateInterval(of: .weekOfYear, for: .now)
+        // Steps and calories are a count per day (the higher one if a day has two
+        // sessions); everything else is minutes.
+        let counted = goal.targetUnit == .steps || goal.targetUnit == .kilocalories
         let days: [(String, Double)] = (0..<7).map { offset in
             let date = cal.date(byAdding: .day, value: offset, to: week?.start ?? .now) ?? .now
-            let minutes = (goal.goalSessions ?? [])
+            let sessions = (goal.goalSessions ?? [])
                 .filter { cal.isDate($0.day?.startDate ?? .distantPast, inSameDayAs: date) }
-                .reduce(0.0) { $0 + $1.elapsedTime } / 60
-            return (date.formatted(.dateTime.weekday(.narrow)), minutes)
+            let value = counted
+                ? sessions.map(\.currentValue).max() ?? 0
+                : (sessions.map(\.elapsedTime).max() ?? 0) / 60
+            return (date.formatted(.dateTime.weekday(.narrow)), value)
         }
         return VStack(alignment: .leading, spacing: 10) {
             GlowSectionLabel(text: "This week")
             Chart(Array(days.enumerated()), id: \.offset) { item in
                 BarMark(x: .value("Day", "\(item.offset)\(item.element.0)"),
-                        y: .value("Minutes", item.element.1))
+                        y: .value(counted ? goal.targetUnit.label : "Minutes", item.element.1))
                     .foregroundStyle(theme.gradient)
                     .cornerRadius(5)
             }
@@ -556,7 +621,7 @@ struct InsightCardV2: View {
                 Text("Done — Momentum will use that from now on.")
                     .font(Glow.body(15, weight: .bold)).foregroundStyle(Glow.ink)
             } else {
-                (Text(insight.good + " ").foregroundColor(Glow.good)
+                (Text(insight.good.isEmpty ? "" : insight.good + " ").foregroundColor(Glow.good)
                  + Text(insight.weak ?? "").foregroundColor(Glow.bad))
                     .font(Glow.heading(17))
                 Text(insight.question).font(Glow.body(13.5)).foregroundStyle(Glow.inkSoft)

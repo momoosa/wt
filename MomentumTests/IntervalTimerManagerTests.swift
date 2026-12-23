@@ -219,8 +219,40 @@ struct IntervalTimerManagerTests {
         manager.skipToNext()
         
         #expect(sessions[0].isCompleted == true)
-        // After skipping, enters transition phase for next interval
+        // The next step is a rest, so it starts straight away with no "get ready".
         #expect(manager.currentIntervalIndex == 1)
+        #expect(manager.phase == .playing)
+        #expect(manager.secondsRemaining == 30)
+    }
+
+    @Test("Unloading forgets the last goal's steps")
+    @MainActor
+    func unloadForgetsSteps() {
+        let manager = IntervalTimerManager()
+        let (_, sessions) = createTestIntervals(durations: [60, 30])
+        manager.load(sessions: sessions)
+        manager.start()
+        manager.unload()
+        #expect(manager.totalIntervals == 0)
+        #expect(manager.phase == .idle)
+        #expect(manager.isActive == false)
+    }
+
+    @Test("A work step after a rest still gets its get-ready gap")
+    @MainActor
+    func getReadyOnlyBeforeWork() {
+        let manager = IntervalTimerManager()
+        let (_, sessions) = createTestIntervals(durations: [60, 30, 45])
+        manager.load(sessions: sessions)
+        manager.start()
+
+        #expect(manager.gap(before: 1) == 0)
+        #expect(manager.gap(before: 2) == manager.transitionDuration)
+
+        manager.skipToNext()   // into the rest
+        manager.skipToNext()   // into the work step
+        #expect(manager.currentIntervalIndex == 2)
+        #expect(manager.phase == .transition)
     }
     
     @Test("Skip to next on last interval completes all")

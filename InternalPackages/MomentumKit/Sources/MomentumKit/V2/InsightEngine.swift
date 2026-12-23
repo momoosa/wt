@@ -41,6 +41,8 @@ public struct Insight: Equatable, Sendable {
         /// The per-day amount (daily / most-days goals), in minutes.
         case setDailyAmount(toMinutes: Int)
         case pauseNudges
+        /// Skipped a lot: offers changing when it fits, ticking over, or resting it.
+        case rethinkSkipped
     }
 
     public var good: String
@@ -143,6 +145,47 @@ public enum InsightEngine {
             question: "You've marked it done short of \(amount) min on \(n) days. Make the daily amount \(usual) min?",
             actionTitle: "Set \(usual) min",
             change: .setDailyAmount(toMinutes: usual),
+            completionByPart: [:]
+        )
+    }
+
+    /// Skipped on 4+ of the recent days it was planned (and at least 40% of them). `planned`
+    /// counts the recent days it had a session, today left out; `skipped` those skipped.
+    public static func skippedInsight(goalTitle: String, skipped: Int, planned: Int, minimumSkips: Int = 4) -> Insight? {
+        guard skipped >= minimumSkips, planned > 0, Double(skipped) >= Double(planned) * 0.4 else { return nil }
+        return Insight(
+            good: "",
+            weak: "\(goalTitle) was skipped on \(skipped) of the last \(planned) days",
+            question: "Maybe it doesn't fit as it is. Change when it comes up, keep it ticking over, or rest it for now?",
+            actionTitle: "Choose…",
+            change: .rethinkSkipped,
+            completionByPart: [:]
+        )
+    }
+
+    /// The other way round: a daily amount you keep going well past. `dayMinutes` is the time
+    /// logged on each recent day it was done (today left out, it isn't over). Suggests the
+    /// usual time, on the nearest 5 min (nearest minute under 10), when most days run 20%+ over.
+    public static func longerAmountInsight(goalTitle: String, amount: Int, dayMinutes: [Double],
+                                           minimumDays: Int = 5) -> Insight? {
+        let days = dayMinutes.filter { $0 >= 1 }.sorted()
+        guard amount >= 1, days.count >= minimumDays else { return nil }
+        let over = days.filter { $0 >= Double(amount) * 1.2 }
+        // Most days, not a few long ones.
+        guard over.count >= minimumDays, Double(over.count) >= Double(days.count) * 0.6 else { return nil }
+        let mid = days.count / 2
+        let median = days.count % 2 == 0 ? (days[mid - 1] + days[mid]) / 2 : days[mid]
+        guard median >= Double(amount) * 1.2 else { return nil }
+        let step = median < 10 ? 1.0 : 5.0
+        let suggested = Int((median / step).rounded(.down) * step)
+        guard suggested > amount else { return nil }
+        let usual = Int(median.rounded())
+        return Insight(
+            good: "\(goalTitle) usually runs to about \(usual) min",
+            weak: nil,
+            question: "You've gone well past \(amount) min on \(over.count) of the last \(days.count) days you did it. Make the daily amount \(suggested) min?",
+            actionTitle: "Set \(suggested) min",
+            change: .setDailyAmount(toMinutes: suggested),
             completionByPart: [:]
         )
     }

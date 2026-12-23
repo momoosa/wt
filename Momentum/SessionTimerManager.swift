@@ -333,7 +333,7 @@ public final class SessionTimerManager {
                     AppLogger.sessionTimer.debug("   → Stopping timer (was stopped externally)")
                     activeSession.stopUITimer()
                     self.activeSession = nil
-                    intervalTimer.stop()
+                    intervalTimer.unload()
                     V2Notifications.cancelGoalDone()
                     // Live Activity already ended above if needed
                 }
@@ -343,7 +343,7 @@ public final class SessionTimerManager {
                 AppLogger.sessionTimer.debug("   → Stopping timer (different session started externally)")
                 activeSession.stopUITimer()
                 self.activeSession = nil
-                intervalTimer.stop()
+                intervalTimer.unload()
                 Task { @MainActor in
                     await self.syncExternalSessionToApp(sessionID: storedID)
                 }
@@ -397,7 +397,11 @@ public final class SessionTimerManager {
         guard V2Settings.isEnabled, let activeSession,
               let list = session.intervalLists?.sorted(by: { $0.orderIndex < $1.orderIndex }).first,
               let steps = list.intervals?.sorted(by: { ($0.interval?.orderIndex ?? 0) < ($1.interval?.orderIndex ?? 0) }),
-              !steps.isEmpty else { return }
+              !steps.isEmpty else {
+            // No routine for this goal: don't leave the last goal's steps loaded.
+            intervalTimer.unload()
+            return
+        }
         if let data = sharedDefaults?.data(forKey: Self.routineKey),
            let saved = try? JSONDecoder().decode(IntervalTimerManager.Saved.self, from: data),
            saved.sessionID == session.id,
@@ -522,7 +526,7 @@ public final class SessionTimerManager {
         if let existingSession = activeSession {
             existingSession.stopUITimer()
             // The last goal's routine doesn't carry over.
-            if existingSession.id != session.id { intervalTimer.stop() }
+            if existingSession.id != session.id { intervalTimer.unload() }
         }
         
         // If this session was marked as complete, unmark it
@@ -622,7 +626,7 @@ public final class SessionTimerManager {
         // Stop and clear the active session
         activeSession.stopUITimer()
         self.activeSession = nil
-        intervalTimer.stop()
+        intervalTimer.unload()
         saveTimerState()
         
         // End Live Activity
@@ -655,7 +659,7 @@ public final class SessionTimerManager {
         if let activeSession {
             activeSession.stopUITimer()
             self.activeSession = nil
-            intervalTimer.stop()
+            intervalTimer.unload()
             saveTimerState()
             endLiveActivity()
         }
@@ -766,6 +770,9 @@ public final class SessionTimerManager {
     
     /// "Guitar is done for today", at the moment the running session reaches today's
     /// amount. Scheduled ahead, since the app is usually suspended by then.
+    /// After the running goal's "notify at target" changes (Now playing's bell).
+    public func rescheduleGoalDoneNotification() { scheduleGoalDoneNotification() }
+
     private func scheduleGoalDoneNotification() {
         guard let activeSession, !activeSession.isPaused else { return V2Notifications.cancelGoalDone() }
         let id = activeSession.id

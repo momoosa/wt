@@ -64,7 +64,7 @@ extension SessionTimerManagerTests {
     @Test("Time spent paused isn't counted, and reopening the app keeps it paused")
     func pauseIsNotCounted() async throws {
         let container = try ModelContainer(for: Goal.self, GoalTag.self, GoalSession.self, Day.self, HistoricalSession.self,
-                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         let context = ModelContext(container)
         let goal = Goal(title: "Read"), now = Date.now
         let day = Day(start: now.startOfDay() ?? now, end: now.endOfDay() ?? now)
@@ -92,7 +92,7 @@ extension SessionTimerManagerTests {
     @Test("Stopping logs the time worked, without pauses or what was already logged")
     func stopLogsWorkedTime() async throws {
         let container = try ModelContainer(for: Goal.self, GoalTag.self, GoalSession.self, Day.self, HistoricalSession.self,
-                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true))
+                                           configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
         let context = ModelContext(container)
         let goal = Goal(title: "Read"), now = Date.now
         let day = Day(start: now.startOfDay() ?? now, end: now.endOfDay() ?? now)

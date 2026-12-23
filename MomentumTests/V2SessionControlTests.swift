@@ -26,7 +26,7 @@ struct V2SessionControlTests {
 
     private func context() throws -> ModelContext {
         ModelContext(try ModelContainer(for: Goal.self, GoalTag.self, GoalSession.self, Day.self, HistoricalSession.self,
-                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true)))
+                                        configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)))
     }
 
     private func makeSession(_ title: String, in context: ModelContext, day: Day? = nil) -> GoalSession {

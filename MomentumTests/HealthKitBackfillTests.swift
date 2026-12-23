@@ -67,7 +67,7 @@ struct HealthKitBackfillTests {
     private func makeContext() throws -> ModelContext {
         let schema = Schema([Day.self, GoalSession.self, HistoricalSession.self, Goal.self, GoalTag.self,
                              ChecklistItemSession.self, IntervalListSession.self])
-        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
         return ModelContext(container)
     }
 

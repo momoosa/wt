@@ -25,6 +25,8 @@ struct GoalsTabV2: View {
     @State private var segment: Segment = .goals
     @State private var store = MomentStore.shared
     @State private var editing: Moment?
+    /// The moment whose detail screen is open (README: moment detail handoff).
+    @State private var openMoment: MomentRoute?
     @State private var focus = FocusStore.shared
     @State private var capacity = CapacityModel.shared
     @State private var restingOpen = false
@@ -80,6 +82,12 @@ struct GoalsTabV2: View {
                 store.upsert(saved)
             } onDelete: { id in
                 store.delete(id)
+            }
+        }
+        .navigationDestination(item: $openMoment) { route in
+            MomentDetailView(momentID: route.id, goals: goals, todaySessions: todaySessions,
+                             runningGoalID: todaySessions.first { $0.id == activeSessionID }?.goal?.id) { goal in
+                if let session = todaySessions.first(where: { $0.goal?.id == goal.id }) { onPlay(session) }
             }
         }
         .sheet(item: $stateSheetGoal) { goal in
@@ -411,7 +419,7 @@ struct GoalsTabV2: View {
             ForEach(store.moments) { moment in
                 MomentCard(moment: moment, goals: active,
                            onToggle: { store.setEnabled(moment.id, $0) },
-                           onEdit: { editing = moment })
+                           onEdit: { openMoment = MomentRoute(id: moment.id) })
             }
 
             Button { editing = Moment(name: "", conditions: []) } label: {
@@ -483,6 +491,10 @@ private struct FocusImportCard: View {
         }
         return Moment(name: "\(focus.displayName) Focus", conditions: [.focus(focus)], includedThemes: themes)
     }
+}
+
+struct MomentRoute: Identifiable, Hashable {
+    let id: UUID
 }
 
 private struct MomentCard: View {

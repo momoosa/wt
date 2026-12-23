@@ -129,7 +129,9 @@ struct PlaceSetupSheet: View {
 
     private func save(_ coordinate: CLLocationCoordinate2D, standingInIt: Bool) {
         let size = PlaceStore.shared.places[kind]?.radius ?? radius
-        PlaceStore.shared.set(kind, SavedPlace(latitude: coordinate.latitude, longitude: coordinate.longitude, radius: size))
+        // The Wi-Fi stays: a pin moved to the right spot is still the same home.
+        PlaceStore.shared.set(kind, SavedPlace(latitude: coordinate.latitude, longitude: coordinate.longitude, radius: size,
+                                               wifi: PlaceStore.shared.places[kind]?.wifi))
         if standingInIt { PlaceStore.shared.entered(kind) }
         onSaved()
         dismiss()

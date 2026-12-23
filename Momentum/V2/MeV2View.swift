@@ -14,6 +14,8 @@ struct MeV2View: View {
     let permissions: AppPermissionsViewModel
     var onOpenAllSettings: () -> Void
     var onReplayOnboarding: () -> Void
+    /// Debug toasts switch to Today, where completion toasts appear.
+    var onShowToday: () -> Void = {}
 
     @State private var paired = PairedAppsManager.shared
     @State private var windDown = WindDownManager.shared
@@ -89,6 +91,10 @@ struct MeV2View: View {
                     .padding(14)
                 }
                 .glowCard()
+
+                #if DEBUG
+                DebugToastsSection(goals: goals, onShowToday: onShowToday)
+                #endif
             }
             .padding(.horizontal, 18)
             .padding(.bottom, 30)

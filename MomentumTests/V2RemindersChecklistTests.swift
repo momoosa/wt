@@ -25,7 +25,7 @@ struct V2RemindersChecklistTests {
         let schema = Schema([Goal.self, GoalTag.self, GoalSession.self, Day.self, HistoricalSession.self,
                              ChecklistItem.self, ChecklistItemSession.self, IntervalList.self, Interval.self,
                              IntervalListSession.self, IntervalSession.self])
-        container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
         let start = Calendar.current.startOfDay(for: .now)
         let day = Day(start: start, end: start.addingTimeInterval(86_400), calendar: .current)
         goal = Goal(title: "Rehab")

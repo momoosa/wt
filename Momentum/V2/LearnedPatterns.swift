@@ -80,6 +80,19 @@ final class LearnedPatterns {
         return value
     }
 
+    private var ahead: [UUID: (key: String, value: UsualTime?)] = [:]
+
+    /// The usual time on another day (tomorrow, for the day-done card), cached apart so it
+    /// doesn't push out today's.
+    func usualTime(ahead goal: Goal, on date: Date) -> UsualTime? {
+        let key = date.yearMonthDayID(with: .current)
+        if let hit = ahead[goal.id], hit.key == key { return hit.value }
+        let starts = (goal.goalSessions ?? []).flatMap { $0.historicalSessions.map(\.startDate) }
+        let value = UsualTime.learn(from: starts, now: date)
+        ahead[goal.id] = (key, value)
+        return value
+    }
+
     /// How much Today lifts a goal for its habits: up to 0.5 at its usual time, 0.4 at its usual place.
     func boost(for goal: Goal, context: MomentContext) -> Double {
         var v = (usualTime(for: goal, now: context.now)?.closeness(at: context.now) ?? 0) * 0.5

@@ -9,6 +9,7 @@
 
 import CoreLocation
 import Foundation
+import NetworkExtension
 import MomentumKit
 import OSLog
 
@@ -16,6 +17,9 @@ struct SavedPlace: Codable, Equatable {
     var latitude: Double
     var longitude: Double
     var radius: Double
+    /// The place's Wi-Fi network: being on it counts as being there, which is surer than
+    /// GPS indoors. Optional, so places saved before it still load.
+    var wifi: String? = nil
 }
 
 @MainActor
@@ -50,6 +54,17 @@ final class PlaceStore {
         return kinds.first { inside.contains($0) && saved.contains($0) } ?? .out
     }
 
+    /// The saved places whose Wi-Fi this is.
+    nonisolated static func onWiFi(_ ssid: String?, of places: [MomentPlace: SavedPlace]) -> Set<MomentPlace> {
+        guard let ssid, !ssid.isEmpty else { return [] }
+        return Set(places.compactMap { $0.value.wifi == ssid ? $0.key : nil })
+    }
+
+    /// Where you are from a fix and the Wi-Fi you're on: either one puts you inside a place.
+    nonisolated static func inside(_ location: CLLocation?, ssid: String?, of places: [MomentPlace: SavedPlace]) -> Set<MomentPlace> {
+        (location.map { inside($0, of: places) } ?? []).union(onWiFi(ssid, of: places))
+    }
+
     /// The saved places a location falls in (with its accuracy counted in its favour).
     nonisolated static func inside(_ location: CLLocation, of places: [MomentPlace: SavedPlace]) -> Set<MomentPlace> {
         Set(places.compactMap { kind, place in
@@ -60,12 +75,15 @@ final class PlaceStore {
 
     // MARK: Setting places
 
-    /// Moving a place forgets whether you were inside it: that was the old spot. iOS and a
-    /// fresh fix then say whether you're inside the new one ("I'm at home now" says so itself).
+    /// Moving a place forgets whether you were inside it: that was the old spot. iOS, a fresh
+    /// fix and the Wi-Fi then say whether you're inside the new one ("I'm at home now" says
+    /// so itself). A new size or Wi-Fi keeps it until the fix says otherwise.
     func set(_ kind: MomentPlace, _ place: SavedPlace?) {
         let moved = Self.isMove(from: places[kind], to: place)
         places[kind] = place
-        inside.remove(kind)
+        if moved || place == nil {
+            inside.remove(kind)
+        }
         if moved { forgetStarts(at: kind) }
         save()
         PlaceMonitor.shared.sync()
@@ -216,15 +234,28 @@ final class PlaceMonitor: NSObject, CLLocationManagerDelegate {
         guard !PlaceStore.shared.places.isEmpty,
               [.authorizedWhenInUse, .authorizedAlways].contains(manager.authorizationStatus) else { return }
         Task {
-            guard let location = await fixWithin(seconds: 15) else { return }
-            for kind in PlaceStore.inside(location, of: PlaceStore.shared.places).symmetricDifference(PlaceStore.shared.inside) {
-                if PlaceStore.inside(location, of: PlaceStore.shared.places).contains(kind) {
+            async let fix = fixWithin(seconds: 15)
+            async let ssid = Self.currentWiFi()
+            let (location, network) = await (fix, ssid)
+            // Neither heard back: leave things as they are.
+            guard location != nil || network != nil else { return }
+            let places = PlaceStore.shared.places
+            let now = PlaceStore.inside(location, ssid: network, of: places)
+            for kind in places.keys {
+                if now.contains(kind) {
                     PlaceStore.shared.entered(kind)
-                } else {
+                } else if location != nil {
+                    // Only a fix says you've left: being off a Wi-Fi doesn't.
                     PlaceStore.shared.left(kind)
                 }
             }
         }
+    }
+
+    /// The Wi-Fi network you're on, nil when on none (or when iOS won't say: it needs
+    /// location access and the Wi-Fi entitlement).
+    static func currentWiFi() async -> String? {
+        await NEHotspotNetwork.fetchCurrent()?.ssid
     }
 
     // MARK: Where am I

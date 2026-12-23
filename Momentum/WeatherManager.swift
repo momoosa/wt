@@ -375,6 +375,12 @@ extension WeatherManager {
 // MARK: - Moment vocabulary (README §19.4: Sunny · Dry · Rainy · Cold · Warm)
 
 extension WeatherManager {
+    /// A reading from the last hour. Older weather counts as unknown for moments.
+    func readingIsFresh(at now: Date = .now) -> Bool {
+        guard let date = currentWeather?.date else { return false }
+        return abs(now.timeIntervalSince(date)) < 3600
+    }
+
     /// Every moment weather tag the current reading earns; nil without weather.
     var currentMomentTags: Set<MomentWeather>? {
         guard let w = currentWeather else { return nil }

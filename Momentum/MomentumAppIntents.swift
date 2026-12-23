@@ -77,11 +77,22 @@ struct StartGoalTimerIntent: AppIntent {
         
         print("✅ StartGoalTimerIntent: Found/created session \(session.id)")
         
-        // Anything already running is stopped and kept for the app to log.
+        // The same steps as the play button: bring back a skipped or set-aside goal,
+        // learn the place, and log a tick (not a timer) for tick goals.
         guard let store = SessionTimerStore() else { throw IntentError.sessionNotFound }
-        if store.currentSessionID != session.id.uuidString {
-            store.start(session.id.uuidString, logged: session.elapsedTime)
+        let isRunning = store.currentSessionID == session.id.uuidString
+        if V2Start.prepare(session, isRunning: isRunning, context: context) == .ticked {
+            NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
+            #if canImport(WidgetKit)
+            WidgetKit.WidgetCenter.shared.reloadAllTimelines()
+            #endif
+            return .result(dialog: "Logged \(selectedGoal.title).")
         }
+        if isRunning {
+            return .result(dialog: "\(selectedGoal.title) is already running.")
+        }
+        // Anything already running is stopped and kept for the app to log.
+        store.start(session.id.uuidString, logged: session.elapsedTime)
         
         // Notify the main app to sync the session
         NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
@@ -93,7 +104,7 @@ struct StartGoalTimerIntent: AppIntent {
         SessionControl.reload()
         #endif
         
-        return .result(dialog: "Started timer for \(goal.title)")
+        return .result(dialog: "Started \(selectedGoal.title).")
     }
 }
 
@@ -338,8 +349,14 @@ struct MomentumAppShortcutsProvider: AppShortcutsProvider {
             intent: StartGoalTimerIntent(),
             phrases: [
                 "Start \(\.$goal) in \(.applicationName)",
+                "Start \(\.$goal) with \(.applicationName)",
+                "Start my \(\.$goal) in \(.applicationName)",
                 "Begin tracking \(\.$goal) in \(.applicationName)",
-                "Start timer for \(\.$goal) in \(.applicationName)"
+                "Start timer for \(\.$goal) in \(.applicationName)",
+                // No goal named: Siri asks which one.
+                "Start a session in \(.applicationName)",
+                "Start a goal in \(.applicationName)",
+                "Start a timer in \(.applicationName)"
             ],
             shortTitle: "Start Goal",
             systemImageName: "play.circle"

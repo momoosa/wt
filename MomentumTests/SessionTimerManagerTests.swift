@@ -36,7 +36,7 @@ struct SessionTimerManagerTests {
     
     func createTestContext() -> ModelContext {
         // Use the exact same minimal schema as the main app
-        let config = ModelConfiguration(isStoredInMemoryOnly: true)
+        let config = ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         do {
             let container = try ModelContainer(
                 for: Goal.self, GoalTag.self, GoalSession.self, Day.self, HistoricalSession.self,

@@ -181,6 +181,9 @@ public struct MomentContext: Sendable {
     public var minutesSinceMeetingEnded: Int?
     public var isWFHDay: Bool
     public var focus: MomentFocus?
+    /// Focuses whose Momentum filter has reported in. nil: not known, so an
+    /// unseen Focus counts as off (the engine's old behaviour).
+    public var connectedFocuses: Set<MomentFocus>?
     public var exerciseMinutesToday: Int?
     public var mood: MomentMood?
     public var minutesToBedtime: Int?
@@ -200,6 +203,7 @@ public struct MomentContext: Sendable {
         minutesSinceMeetingEnded: Int? = nil,
         isWFHDay: Bool = false,
         focus: MomentFocus? = nil,
+        connectedFocuses: Set<MomentFocus>? = nil,
         exerciseMinutesToday: Int? = nil,
         mood: MomentMood? = nil,
         minutesToBedtime: Int? = nil,
@@ -215,6 +219,7 @@ public struct MomentContext: Sendable {
         self.minutesSinceMeetingEnded = minutesSinceMeetingEnded
         self.isWFHDay = isWFHDay
         self.focus = focus
+        self.connectedFocuses = connectedFocuses
         self.exerciseMinutesToday = exerciseMinutesToday
         self.mood = mood
         self.minutesToBedtime = minutesToBedtime
@@ -224,70 +229,129 @@ public struct MomentContext: Sendable {
     }
 }
 
+/// What one condition says right now (moment detail handoff §2). "Could not check"
+/// is never turned into "no": it blocks the moment, but the screen says what's missing.
+public enum MomentConditionState: String, Sendable, Hashable {
+    case yes, no, unknown
+
+    /// Several values in one condition ("home or the gym"): one that holds is enough;
+    /// an unchecked one only matters when none holds.
+    static func any(_ states: [MomentConditionState]) -> MomentConditionState {
+        if states.contains(.yes) { return .yes }
+        if states.isEmpty || states.contains(.unknown) { return .unknown }
+        return .no
+    }
+
+    init(_ holds: Bool) { self = holds ? .yes : .no }
+}
+
 extension MomentCondition {
+    /// The engine's test: only a condition that was checked and holds counts.
     public func holds(in ctx: MomentContext, calendar: Calendar = .current) -> Bool {
+        state(in: ctx, calendar: calendar) == .yes
+    }
+
+    /// The one evaluator, used by the ranking engine (through `holds`) and the moment screen.
+    public func state(in ctx: MomentContext, calendar: Calendar = .current) -> MomentConditionState {
         switch self {
         case .place(let p):
-            return ctx.place == p
-        case .timeWindow(let start, let end, let days):
-            let comps = calendar.dateComponents([.hour, .minute, .weekday], from: ctx.now)
-            let minute = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if !days.isEmpty, let wd = comps.weekday, !days.contains(wd) { return false }
-            return start <= end ? (minute >= start && minute < end) : (minute >= start || minute < end)
-        case .weather(let w):
-            if let tags = ctx.weatherTags { return tags.contains(w) }
-            return ctx.weather == w
-        case .freeGap(let min):
-            return (ctx.freeMinutesNow ?? 0) >= min
-        case .afterMeetingEnds(let minGap, let window):
-            guard let since = ctx.minutesSinceMeetingEnded else { return false }
-            return since <= window && (ctx.freeMinutesNow ?? 0) >= minGap
-        case .wfhDay:
-            return ctx.isWFHDay
-        case .focus(let f):
-            return ctx.focus == f
-        case .ringsBelow(let m):
-            guard let ex = ctx.exerciseMinutesToday else { return false }
-            return ex < m
-        case .mood(let m):
-            return ctx.mood == m
-        case .beforeBedtime(let m):
-            guard let toBed = ctx.minutesToBedtime else { return false }
-            return toBed >= 0 && toBed <= m
-        case .afterGoalCompleted(let id, let within):
-            guard let at = ctx.completedToday[id] else { return false }
-            let minutes = ctx.now.timeIntervalSince(at) / 60
-            return minutes >= 0 && minutes <= Double(within)
+            guard let here = ctx.place else { return .unknown }
+            return .init(here == p)
         case .places(let ps):
-            return ctx.place.map(ps.contains) ?? false
-        case .weathers(let ws):
-            if let tags = ctx.weatherTags { return !tags.isDisjoint(with: ws) }
-            return ctx.weather.map(ws.contains) ?? false
+            guard let here = ctx.place else { return .unknown }
+            return .init(ps.contains(here))
+        case .timeWindow(let start, let end, let days):
+            return .init(Self.inWindow(MomentTimeWindow(start: start, end: end), days: days, at: ctx.now, calendar: calendar))
         case .timeWindows(let windows, let days):
-            let comps = calendar.dateComponents([.hour, .minute, .weekday], from: ctx.now)
-            let minute = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
-            if !days.isEmpty, let wd = comps.weekday, !days.contains(wd) { return false }
-            return windows.contains { $0.contains(minute: minute) }
-        case .moods(let ms):
-            return ctx.mood.map(ms.contains) ?? false
+            return .init(windows.contains { Self.inWindow($0, days: days, at: ctx.now, calendar: calendar) })
+        case .weather(let w):
+            if let tags = ctx.weatherTags { return .init(tags.contains(w)) }
+            guard let now = ctx.weather else { return .unknown }
+            return .init(now == w)
+        case .weathers(let ws):
+            if let tags = ctx.weatherTags { return .init(!tags.isDisjoint(with: ws)) }
+            guard let now = ctx.weather else { return .unknown }
+            return .init(ws.contains(now))
+        case .freeGap(let min):
+            guard let free = ctx.freeMinutesNow else { return .unknown }
+            return .init(free >= min)
+        case .afterMeetingEnds(let minGap, let window):
+            guard let free = ctx.freeMinutesNow else { return .unknown }
+            guard let since = ctx.minutesSinceMeetingEnded else { return .no }
+            return .init(since <= window && free >= minGap)
+        case .wfhDay:
+            guard ctx.freeMinutesNow != nil else { return .unknown }
+            return .init(ctx.isWFHDay)
+        case .focus(let f):
+            return Self.focusState([f], ctx)
         case .focuses(let fs):
-            return ctx.focus.map(fs.contains) ?? false
+            return Self.focusState(fs, ctx)
+        case .ringsBelow(let m):
+            guard let ex = ctx.exerciseMinutesToday else { return .unknown }
+            return .init(ex < m)
+        case .mood(let m):
+            guard let mood = ctx.mood else { return .unknown }
+            return .init(mood == m)
+        case .moods(let ms):
+            guard let mood = ctx.mood else { return .unknown }
+            return .init(ms.contains(mood))
+        case .beforeBedtime(let m):
+            guard let toBed = ctx.minutesToBedtime else { return .unknown }
+            return .init(toBed >= 0 && toBed <= m)
+        case .afterGoalCompleted(let id, let within):
+            guard let at = ctx.completedToday[id] else { return .no }
+            let minutes = ctx.now.timeIntervalSince(at) / 60
+            return .init(minutes >= 0 && minutes <= Double(within))
         case .duringGoal(let id):
-            return ctx.runningGoalID == id
+            return .init(ctx.runningGoalID == id)
         case .afterGoalProgress(let id, let amount, let unit, let period):
-            guard let p = ctx.goalProgress[id] else { return false }
+            guard let p = ctx.goalProgress[id] else { return .no }
             let value = switch (unit, period) {
             case (.minutes, .today): p.minutesToday
             case (.minutes, .week): p.minutesWeek
             case (.sessions, .today): p.sessionsToday
             case (.sessions, .week): p.sessionsWeek
             }
-            return value >= amount
+            return .init(value >= amount)
         }
+    }
+
+    /// Start included, end not. A window that passes midnight belongs to the day it
+    /// starts: 22:00–01:00 on Fridays holds at 00:30 on Saturday.
+    static func inWindow(_ w: MomentTimeWindow, days: Set<Int>, at now: Date, calendar: Calendar) -> Bool {
+        let comps = calendar.dateComponents([.hour, .minute, .weekday], from: now)
+        let minute = (comps.hour ?? 0) * 60 + (comps.minute ?? 0)
+        let today = comps.weekday ?? 1
+        let yesterday = today == 1 ? 7 : today - 1
+        func on(_ day: Int) -> Bool { days.isEmpty || days.contains(day) }
+        if w.start <= w.end { return on(today) && minute >= w.start && minute < w.end }
+        return (minute >= w.start && on(today)) || (minute < w.end && on(yesterday))
+    }
+
+    /// A Focus whose filter was never added can't be seen, so it's unknown, not off.
+    /// Asking for several: one that's on is enough.
+    private static func focusState(_ wanted: Set<MomentFocus>, _ ctx: MomentContext) -> MomentConditionState {
+        if let on = ctx.focus, wanted.contains(on) { return .yes }
+        guard let connected = ctx.connectedFocuses else { return .no }
+        return wanted.isSubset(of: connected) ? .no : .unknown
     }
 }
 
 // MARK: - Moment
+
+/// Every condition must hold. `waiting` lists the blocking ones (no and unknown
+/// together) by index, in the moment's order.
+public enum MomentResult: Equatable, Sendable {
+    case noTriggers
+    case waiting([Int])
+    case onNow
+
+    public init(_ states: [MomentConditionState]) {
+        if states.isEmpty { self = .noTriggers; return }
+        let blocking = states.indices.filter { states[$0] != .yes }
+        self = blocking.isEmpty ? .onNow : .waiting(blocking)
+    }
+}
 
 public struct Moment: Codable, Hashable, Identifiable, Sendable {
     public var id: UUID
@@ -342,7 +406,13 @@ public struct Moment: Codable, Hashable, Identifiable, Sendable {
 
     /// All conditions hold. A moment with no conditions is never active.
     public func isActive(in ctx: MomentContext, calendar: Calendar = .current) -> Bool {
-        isEnabled && !conditions.isEmpty && conditions.allSatisfy { $0.holds(in: ctx, calendar: calendar) }
+        isEnabled && result(in: ctx, calendar: calendar) == .onNow
+    }
+
+    /// Why the moment is or isn't on, condition by condition (moment detail handoff §3).
+    /// The same answer `isActive` uses, so the screen can't explain the wrong thing.
+    public func result(in ctx: MomentContext, calendar: Calendar = .current) -> MomentResult {
+        MomentResult(conditions.map { $0.state(in: ctx, calendar: calendar) })
     }
 
     /// 0…1 — share of conditions that hold, for "waiting on" reasons and ranking.

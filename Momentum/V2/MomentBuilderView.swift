@@ -468,7 +468,7 @@ private struct StickerButtonStyle: ButtonStyle {
 
 // MARK: - Condition editors (§19.4)
 
-private struct StickerEditor: View {
+struct StickerEditor: View {
     @Binding var condition: BuilderCondition
     let goals: [Goal]
     let goalTitle: (UUID?) -> String

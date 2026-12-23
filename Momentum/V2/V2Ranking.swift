@@ -10,6 +10,7 @@
 
 import Foundation
 import MomentumKit
+import CoreLocation
 
 @MainActor
 enum V2Ranking {
@@ -30,15 +31,23 @@ enum V2Ranking {
         }
 
         let wind = WindDownManager.shared
+        // Readings that can't be trusted are unknown, never "no" (moment handoff §2):
+        // weather older than an hour, and "away" when iOS won't say where you are.
+        let weatherFresh = WeatherManager.shared.readingIsFresh(at: now)
+        let places = PlaceStore.shared
+        let located = [CLAuthorizationStatus.authorizedAlways, .authorizedWhenInUse].contains(PlaceMonitor.shared.authorization)
+        let place = places.current == .out && !located ? nil : places.current
         return MomentContext(
             now: now,
-            place: PlaceStore.shared.current,
-            weather: weatherCondition.map(momentWeather),
-            weatherTags: weatherCondition == nil ? nil : WeatherManager.shared.currentMomentTags,
-            freeMinutesNow: dayStrip.hasCalendarAccess ? freeNow : nil,
+            place: place,
+            weather: weatherFresh ? weatherCondition.map(momentWeather) : nil,
+            weatherTags: weatherFresh && weatherCondition != nil ? WeatherManager.shared.currentMomentTags : nil,
+            // With calendar access, no free gap starting now means 0 free minutes, not unknown.
+            freeMinutesNow: dayStrip.hasCalendarAccess ? (freeNow ?? 0) : nil,
             minutesSinceMeetingEnded: sinceMeeting,
             isWFHDay: dayStrip.hasCalendarAccess && !dayStrip.hasOfficeEvent,
             focus: FocusFilterStore.shared.activeFocus,
+            connectedFocuses: Set(FocusFilterStore.shared.connectedFocuses),
             exerciseMinutesToday: nil,
             mood: MoodStore.shared.todaysBand,
             minutesToBedtime: wind.settings.enabled ? wind.minutesToBedtime(now) : nil,

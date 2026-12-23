@@ -390,6 +390,16 @@ final class IntervalTimerManager {
         onStepChange?()
     }
     
+    /// Stops and forgets the loaded routine, so the next goal doesn't inherit its steps.
+    func unload() {
+        guard !intervalSessions.isEmpty || phase != .idle else { return }
+        intervalSessions = []
+        currentIntervalIndex = 0
+        currentExtraSeconds = 0
+        secondsRemaining = 0
+        stop()
+    }
+
     /// Skip to the next interval
     func skipToNext() {
         guard currentIntervalIndex < intervalSessions.count else { return }
@@ -559,6 +569,13 @@ final class IntervalTimerManager {
             onStepChange?()
             return
         }
+        // A rest needs no "get ready": it starts straight away.
+        guard gap(before: nextIndex) > 0 else {
+            if timer == nil { startTimer() }
+            finishTransition(at: start ?? now(), quiet: true)
+            if haptic { HapticFeedbackManager.trigger(.medium) }
+            return
+        }
         transitionSecondsRemaining = transitionDuration
         currentTransitionLength = transitionDuration
         deadline = (start ?? now()).addingTimeInterval(TimeInterval(transitionDuration))
@@ -570,6 +587,12 @@ final class IntervalTimerManager {
         if haptic { HapticFeedbackManager.trigger(.medium) }
     }
     
+    /// Seconds of "get ready" before the step at `index`: none before a rest.
+    func gap(before index: Int) -> Int {
+        guard intervalSessions.indices.contains(index) else { return transitionDuration }
+        return intervalSessions[index].interval?.kind == .breakTime ? 0 : transitionDuration
+    }
+
     private func finishTransition(at start: Date, quiet: Bool) {
         beginStep(at: start)
         phase = .playing
@@ -681,7 +704,7 @@ final class IntervalTimerManager {
                                 body: "Next: \(next.name)\(amount.isEmpty ? "" : " · \(amount)")"))
             if next.isCounter { break }
             index += 1
-            end = end.addingTimeInterval(TimeInterval(transitionDuration + next.durationSeconds))
+            end = end.addingTimeInterval(TimeInterval(gap(before: index) + next.durationSeconds))
         }
         return alerts
     }
@@ -723,7 +746,7 @@ final class IntervalTimerManager {
             running.endsAt = deadline
         }
         let next = deadline.flatMap {
-            step(at: currentIntervalIndex + 1, startingAt: $0.addingTimeInterval(TimeInterval(transitionDuration)))
+            step(at: currentIntervalIndex + 1, startingAt: $0.addingTimeInterval(TimeInterval(gap(before: currentIntervalIndex + 1))))
         }
         return (running, next)
     }

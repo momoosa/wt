@@ -17,7 +17,7 @@ struct GoalEditorV2IntervalSaveTests {
 
     private func makeContext() throws -> ModelContext {
         let schema = Schema([Goal.self, GoalTag.self, GoalSession.self, Day.self, HistoricalSession.self])
-        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)])
+        let container = try ModelContainer(for: schema, configurations: [ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)])
         return ModelContext(container)
     }
 

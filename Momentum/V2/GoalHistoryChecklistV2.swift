@@ -36,16 +36,102 @@ struct GoalHistoryCardV2: View {
     /// Every entry for this goal in the last `days` days, newest first.
     private var entries: [Entry] {
         let cutoff = Calendar.current.date(byAdding: .day, value: -days, to: .now) ?? .distantPast
+        // Two sessions on one Day both list that Day's entries, so keep each entry once:
+        // repeated IDs made SwiftUI draw rows under the wrong day.
+        var seen = Set<String>()
         return (goal.goalSessions ?? [])
             .filter { ($0.day?.startDate ?? .distantPast) >= cutoff }
             .flatMap { s in s.historicalSessions.map { Entry(session: $0, day: s.day) } }
+            .filter { seen.insert($0.id).inserted }
             .sorted { $0.session.startDate > $1.session.startDate }
     }
 
+    /// Steps and calories are a count per day, with no timed entries.
+    private var isCounted: Bool { goal.targetUnit == .steps || goal.targetUnit == .kilocalories }
+
+    struct DayTotal: Identifiable {
+        let date: Date
+        let value: Double
+        let target: Double
+        var id: Date { date }
+    }
+
+    /// One row per day for count goals, newest first. A day with two sessions keeps the higher count.
+    private var dayTotals: [DayTotal] {
+        let cal = Calendar.current
+        let cutoff = cal.date(byAdding: .day, value: -days, to: .now) ?? .distantPast
+        var byDay: [Date: DayTotal] = [:]
+        for s in goal.goalSessions ?? [] {
+            guard let start = s.day?.startDate, start >= cutoff, start <= .now else { continue }
+            let day = cal.startOfDay(for: start)
+            let total = DayTotal(date: day, value: s.currentValue, target: s.unifiedTargetValue)
+            if let old = byDay[day], old.value >= total.value { continue }
+            byDay[day] = total
+        }
+        return byDay.values.filter { $0.value > 0 }.sorted { $0.date > $1.date }
+    }
+
     var body: some View {
+        if isCounted { countedBody } else { timedBody }
+    }
+
+    private var countedBody: some View {
+        let all = dayTotals
+        let visible = showAll ? all : Array(all.prefix(Self.collapsedCount))
+        let unit = goal.targetUnit.label
+        return VStack(alignment: .leading, spacing: 0) {
+            HStack(alignment: .firstTextBaseline) {
+                GlowSectionLabel(text: "History")
+                Spacer()
+                if !all.isEmpty {
+                    Text("Last \(days) days").font(Glow.body(11.5)).foregroundStyle(Glow.inkSoft).fixedSize()
+                }
+            }
+            .padding(.bottom, 6)
+            if all.isEmpty {
+                Text("Days with \(unit) from Apple Health show up here.")
+                    .font(Glow.body(13)).foregroundStyle(Glow.inkSoft)
+                    .padding(.vertical, 8)
+            } else {
+                ForEach(visible) { day in
+                    let met = day.target > 0 && day.value >= day.target
+                    HStack(spacing: 10) {
+                        Image(systemName: met ? "checkmark" : "heart.fill")
+                            .font(.system(size: 11, weight: .heavy))
+                            .foregroundStyle(met ? theme.accent : Color.pink)
+                            .frame(width: 26, height: 26)
+                            .background(theme.tint, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                        Text(Self.dayTitle(day.date))
+                            .font(Glow.body(13.5, weight: .bold))
+                        Spacer(minLength: 0)
+                        Text("\(Int(day.value).formatted()) \(unit)")
+                            .font(Glow.body(13, weight: .heavy)).monospacedDigit()
+                            .foregroundStyle(Glow.inkSoft)
+                    }
+                    .padding(.vertical, 6)
+                    .accessibilityElement(children: .combine)
+                    .accessibilityValue(met ? "Target met" : "")
+                }
+                if all.count > Self.collapsedCount {
+                    Button {
+                        withAnimation(.snappy) { showAll.toggle() }
+                    } label: {
+                        Text(showAll ? "Show less" : "Show all \(all.count)")
+                            .font(Glow.body(13, weight: .heavy)).foregroundStyle(theme.accent)
+                            .frame(maxWidth: .infinity).padding(.top, 10)
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .padding(16)
+        .glowCard(radius: 18)
+    }
+
+    private var timedBody: some View {
         let all = entries
         let visible = showAll ? all : Array(all.prefix(Self.collapsedCount))
-        VStack(alignment: .leading, spacing: 0) {
+        return VStack(alignment: .leading, spacing: 0) {
             HStack(alignment: .firstTextBaseline) {
                 GlowSectionLabel(text: "History")
                 Spacer()

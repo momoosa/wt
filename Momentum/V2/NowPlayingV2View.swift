@@ -65,6 +65,8 @@ struct NowPlayingV2View: View {
     var onAdjustStartTime: ((TimeInterval) -> Void)? = nil
     /// Done for today, short of the amount: offered when a routine's steps are all done.
     var onMarkDone: (() -> Void)? = nil
+    /// The bell changed whether this goal notifies at its target; reschedule the alert.
+    var onTargetAlertChanged: (() -> Void)? = nil
 
     @Environment(\.dismiss) private var dismiss
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -75,6 +77,14 @@ struct NowPlayingV2View: View {
     private var palette: NowPlayingPalette { NowPlayingPalette(theme: theme, dark: darkNowPlaying) }
     /// The user's explicit ring/list choice; nil means use the default.
     @State private var listOverride: Bool?
+    /// Keeps the phone from locking while this screen is up. Remembered for next time.
+    @AppStorage("nowPlayingKeepScreenOn") private var keepScreenOn = false
+    /// A short note under the top bar saying what the keep-screen-on button just did.
+    @State private var screenToast: String?
+    @State private var screenToastSymbol = "sun.max.fill"
+    /// Notify when this goal reaches its target (per goal; see V2Notifications).
+    @State private var targetAlert = true
+    @State private var screenToastTask: Task<Void, Never>?
     /// Swipe down to minimise.
     @State private var dragOffset: CGFloat = 0
     @State private var showChecklist = false
@@ -166,6 +176,21 @@ struct NowPlayingV2View: View {
                 }
             }
             .frame(width: geo.size.width, height: geo.size.height)
+            .overlay(alignment: .top) {
+                if let screenToast {
+                    Label(screenToast, systemImage: screenToastSymbol)
+                        .font(Glow.body(14, weight: .bold))
+                        .foregroundStyle(palette.onAccent)
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 10)
+                        .background(palette.accent, in: Capsule())
+                        .shadow(color: .black.opacity(0.15), radius: 10, y: 4)
+                        .padding(.top, 60)
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                        .onTapGesture { hideScreenToast() }
+                        .accessibilityHidden(true)
+                }
+            }
         }
         }
         .onGeometryChange(for: CGSize.self) { $0.size } action: { size = $0 }
@@ -175,6 +200,12 @@ struct NowPlayingV2View: View {
         .offset(y: dragOffset)
         .simultaneousGesture(dismissDrag)
         .task { loadIntervalsIfNeeded() }
+        .onAppear {
+            UIApplication.shared.isIdleTimerDisabled = keepScreenOn
+            if let id = session.goal?.id { targetAlert = V2Notifications.goalDoneEnabled(for: id) }
+        }
+        .onChange(of: keepScreenOn) { _, on in UIApplication.shared.isIdleTimerDisabled = on }
+        .onDisappear { UIApplication.shared.isIdleTimerDisabled = false }
     }
 
     /// Pull down to minimise (like the chevron). With the setlist showing, the drag
@@ -203,7 +234,11 @@ struct NowPlayingV2View: View {
     private func loadIntervalsIfNeeded() {
         guard let listSession = session.intervalLists?
             .sorted(by: { $0.orderIndex < $1.orderIndex }).first,
-              !(listSession.intervals ?? []).isEmpty else { return }
+              !(listSession.intervals ?? []).isEmpty else {
+            // This goal has no routine: drop any steps left from another goal.
+            intervalTimer.unload()
+            return
+        }
         let listIDs = Set((listSession.intervals ?? []).map(\.id))
         let alreadyLoaded = !intervalTimer.intervalSessions.isEmpty
             && intervalTimer.intervalSessions.allSatisfy { listIDs.contains($0.id) }
@@ -260,6 +295,13 @@ struct NowPlayingV2View: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .overlay(alignment: .topLeading) {
             minimiseButton.buttonStyle(.plain).padding(12)
+        }
+        .overlay(alignment: .topTrailing) {
+            HStack(spacing: 8) {
+                if showsTargetAlert { targetAlertButton }
+                screenOnButton
+            }
+            .buttonStyle(.plain).padding(12)
         }
     }
 
@@ -390,13 +432,87 @@ struct NowPlayingV2View: View {
         .accessibilityLabel("Minimise")
     }
 
+    private var screenOnButton: some View {
+        Button {
+            keepScreenOn.toggle()
+            HapticFeedbackManager.trigger(.light)
+            showScreenToast(keepScreenOn ? "Screen stays on while this is open"
+                                         : "Screen will lock as usual",
+                            symbol: keepScreenOn ? "sun.max.fill" : "moon.zzz")
+        } label: {
+            Image(systemName: keepScreenOn ? "sun.max.fill" : "sun.max")
+                .font(.system(size: 16, weight: .bold))
+                .foregroundStyle(keepScreenOn ? palette.onAccent : palette.text)
+                .frame(width: 40, height: 40)
+                .background(keepScreenOn ? AnyShapeStyle(palette.accent) : AnyShapeStyle(palette.surface(0.4)), in: Circle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .accessibilityLabel("Keep screen on")
+        .accessibilityValue(keepScreenOn ? "On" : "Off")
+        .accessibilityAddTraits(keepScreenOn ? .isSelected : [])
+    }
+
+    /// Only timed goals with a target have a moment to be told about.
+    private var showsTargetAlert: Bool {
+        session.goal != nil && session.targetUnit.isTimeBased && target > 0
+    }
+
+    private var targetAlertButton: some View {
+        Button {
+            guard let goal = session.goal else { return }
+            let minutes = EditorFormat.minutes(max(1, Int((target / 60).rounded())))
+            HapticFeedbackManager.trigger(.light)
+            guard V2Notifications.goalDoneEnabled else {
+                // The switch in Me → Notifications silences every goal; one goal can't override it.
+                showScreenToast("Target notifications are off in Me → Notifications", symbol: "bell.slash.fill")
+                return
+            }
+            targetAlert.toggle()
+            V2Notifications.setGoalDoneEnabled(targetAlert, for: goal.id)
+            onTargetAlertChanged?()
+            showScreenToast(targetAlert ? "\(session.title) will notify you at \(minutes)"
+                                        : "\(session.title) won't notify you at its target",
+                            symbol: targetAlert ? "bell.fill" : "bell.slash.fill")
+        } label: {
+            let on = targetAlert && V2Notifications.goalDoneEnabled
+            Image(systemName: on ? "bell.fill" : "bell.slash")
+                .font(.system(size: 15, weight: .bold))
+                .foregroundStyle(on ? palette.onAccent : palette.text)
+                .frame(width: 40, height: 40)
+                .background(on ? AnyShapeStyle(palette.accent) : AnyShapeStyle(palette.surface(0.4)), in: Circle())
+                .contentTransition(.symbolEffect(.replace))
+        }
+        .accessibilityLabel("Notify at target")
+        .accessibilityValue(targetAlert && V2Notifications.goalDoneEnabled ? "On" : "Off")
+        .accessibilityHint("Remembered for \(session.title)")
+    }
+
+    private func showScreenToast(_ text: String, symbol: String) {
+        screenToastTask?.cancel()
+        screenToastSymbol = symbol
+        withAnimation(.spring(duration: 0.35, bounce: 0.2)) { screenToast = text }
+        AccessibilityNotification.Announcement(text).post()
+        screenToastTask = Task {
+            try? await Task.sleep(for: .seconds(2.5))
+            guard !Task.isCancelled else { return }
+            hideScreenToast()
+        }
+    }
+
+    private func hideScreenToast() {
+        withAnimation(.easeOut(duration: 0.25)) { screenToast = nil }
+    }
+
     private var topBar: some View {
-        HStack {
+        HStack(spacing: 8) {
             minimiseButton
+            // The bell, or a space that balances the two buttons on the right so the title stays centred.
+            if showsTargetAlert { targetAlertButton } else { Color.clear.frame(width: 40, height: 40) }
             Spacer()
             Text(theme.displayName.uppercased())
                 .font(Glow.label(11)).tracking(1.4)
             Spacer()
+            screenOnButton
             if hasIntervals {
                 Button { toggleList() } label: {
                     Image(systemName: showList ? "circle.circle" : "list.bullet")
@@ -686,6 +802,36 @@ private struct StartTimeSheet: View {
     }
 }
 
+// MARK: - Get-ready ring
+
+/// The few seconds before a step: a ring that empties around a plain number, so it looks
+/// nothing like the step's own m:ss time and bar.
+private struct ReadyRing: View {
+    let seconds: Int
+    /// 1 when the count-in starts, 0 when the step begins.
+    let left: Double
+    let track: Color
+    let fill: Color
+
+    var body: some View {
+        ZStack {
+            Circle().stroke(track, lineWidth: 4)
+            Circle()
+                .trim(from: 0, to: min(max(left, 0), 1))
+                .stroke(fill, style: StrokeStyle(lineWidth: 4, lineCap: .round))
+                .rotationEffect(.degrees(-90))
+                .animation(.linear(duration: 1), value: left)
+            Text("\(seconds)")
+                .font(Glow.text(20, weight: .heavy))
+                .monospacedDigit()
+                .tickingNumbers(seconds)
+        }
+        .frame(width: 48, height: 48)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Starts in \(seconds) seconds")
+    }
+}
+
 // MARK: - Interval setlist
 
 private struct IntervalSetlist: View {
@@ -781,11 +927,10 @@ private struct IntervalSetlist: View {
                 Spacer()
                 Group {
                     if ready {
-                        Text("\(timer.transitionSecondsRemaining)")
-                            .font(Glow.text(34, weight: .heavy))
-                            .tickingNumbers(timer.transitionSecondsRemaining)
+                        ReadyRing(seconds: timer.transitionSecondsRemaining,
+                                  left: 1 - timer.transitionProgress,
+                                  track: palette.track, fill: palette.text.opacity(0.7))
                             .transition(.scale(scale: 0.8).combined(with: .opacity))
-                            .accessibilityLabel("Starts in \(timer.transitionSecondsRemaining) seconds")
                     } else if isCurrent, let finishedSet {
                         Label("Set \(finishedSet) done", systemImage: "checkmark.circle.fill")
                             .font(Glow.text(22, weight: .heavy))
@@ -807,9 +952,9 @@ private struct IntervalSetlist: View {
             if isCurrent {
                 VStack(alignment: .leading, spacing: 8) {
                     if ready {
-                        GlowPaceBar(fraction: timer.transitionProgress, track: palette.track, fill: palette.text.opacity(0.45), animated: true)
-                            .id("ready-\(index)")
-                            .transition(.opacity)
+                        // The ring beside the name counts you in; no bar, so it can't be
+                        // mistaken for the step's own time.
+                        EmptyView()
                     } else if let set = timer.currentSet, let reps = timer.currentRepsTotal, reps > 0 {
                         SetBar(sets: set.of, current: set.number,
                                fraction: Double(timer.currentRepsDone) / Double(reps), fill: palette.accent, track: palette.track)

@@ -49,6 +49,24 @@ enum V2Notifications {
         set { UserDefaults.v2.set(newValue, forKey: "v2.goalDoneEnabled") }
     }
 
+    /// Goals whose own "notify at target" was changed in Now playing; the rest follow
+    /// `goalDoneEnabled`. Stored per goal: whether you want it depends on the activity.
+    private static let goalDoneByGoalKey = "v2.goalDoneByGoal"
+
+    /// Notify when this goal reaches its target? The switch in Me → Notifications turning
+    /// it off silences every goal, whatever each one says.
+    static func goalDoneEnabled(for goalID: UUID) -> Bool {
+        guard goalDoneEnabled else { return false }
+        let byGoal = UserDefaults.v2.dictionary(forKey: goalDoneByGoalKey) as? [String: Bool] ?? [:]
+        return byGoal[goalID.uuidString] ?? true
+    }
+
+    static func setGoalDoneEnabled(_ on: Bool, for goalID: UUID) {
+        var byGoal = UserDefaults.v2.dictionary(forKey: goalDoneByGoalKey) as? [String: Bool] ?? [:]
+        byGoal[goalID.uuidString] = on
+        UserDefaults.v2.set(byGoal, forKey: goalDoneByGoalKey)
+    }
+
     static var intervalAlertsEnabled: Bool {
         get { UserDefaults.v2.object(forKey: "v2.intervalAlertsEnabled") as? Bool ?? true }
         set { UserDefaults.v2.set(newValue, forKey: "v2.intervalAlertsEnabled") }
@@ -63,7 +81,7 @@ enum V2Notifications {
     /// Replaces any earlier one: only one session runs at a time.
     static func scheduleGoalDone(goalID: UUID, title: String, target: TimeInterval, remaining: TimeInterval) {
         FinishByStore.shared.timerChanged()
-        guard V2Settings.isEnabled, goalDoneEnabled, target > 0, remaining > 1 else { return cancelGoalDone() }
+        guard V2Settings.isEnabled, goalDoneEnabled(for: goalID), target > 0, remaining > 1 else { return cancelGoalDone() }
         let content = UNMutableNotificationContent()
         content.title = "\(title) is done for today"
         content.body = "\(EditorFormat.minutes(max(1, Int((target / 60).rounded())))) reached. The timer is still running, so stop it or keep going."

@@ -18,7 +18,7 @@ struct DayTransitionTests {
     /// Creates an in-memory model container for testing
     private func makeTestContainer() throws -> ModelContainer {
         let schema = Schema([Day.self, GoalSession.self, HistoricalSession.self, Goal.self])
-        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
+        let configuration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true, cloudKitDatabase: .none)
         return try ModelContainer(for: schema, configurations: [configuration])
     }
     

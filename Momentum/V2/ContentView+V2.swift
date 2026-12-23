@@ -10,6 +10,7 @@
 import SwiftUI
 import SwiftData
 import MomentumKit
+import AppIntents
 
 /// v2-only UI state, held by ContentView as `@State var v2`.
 @MainActor
@@ -67,6 +68,10 @@ extension ContentView {
         }
         .navigationDestination(item: $v2.classicDetail) { session in
             classicDetail(session)
+        }
+        // Siri only understands "Start Meditate in Momentum" once iOS knows the goal names.
+        .onChange(of: goals.filter { $0.status == .active }.map(\.title), initial: true) {
+            MomentumAppShortcutsProvider.updateAppShortcutParameters()
         }
         // Completion island (README §20)
         .onAppear {
@@ -135,7 +140,8 @@ extension ContentView {
             goals: goals,
             permissions: permissionsViewModel,
             onOpenAllSettings: { navigation.showSettings = true },
-            onReplayOnboarding: { v2.showOnboarding = true }
+            onReplayOnboarding: { v2.showOnboarding = true },
+            onShowToday: { navigation.selectedTab = .home }
         )
     }
 
@@ -170,7 +176,8 @@ extension ContentView {
                         goalEditorViewModel = GoalEditorViewModel(existingGoal: goal)
                     }
                 },
-                onAllDetails: onAllDetails
+                onAllDetails: onAllDetails,
+                isOnTodayList: cachedFilteredSessions.contains { $0.id == session.id }
             )
             .environment(goalStore)
             // Zoom in from the tapped card (Today) or row (Goals tab).
@@ -201,17 +208,9 @@ extension ContentView {
 
     /// Play on any v2 card: start (or pause) via the existing handler, then open Now playing.
     func handleV2Play(_ session: GoalSession) {
-        // Starting a goal that was skipped or set aside brings it back.
-        if session.status == .skipped { viewModel.sessionViewModel.resumeSession(session) }
-        if let goalID = session.goal?.id { LaterStore.shared.set(nil, for: goalID) }
-        // Starting (not stopping) teaches Momentum where this goal happens.
-        if timerManager?.activeSession?.id != session.id, let goalID = session.goal?.id {
-            PlaceStore.shared.recordStart(goalID: goalID)
-        }
-        // Tick goals log with ✓ — no timer, no Now playing (README §17.5).
-        if let goal = session.goal, goal.isTickGoal {
-            NudgeLedger.shared.resolve(goalID: goal.id, outcome: .started)
-            V2Tick.log(session, context: modelContext)
+        let wasRunning = timerManager?.activeSession?.id == session.id
+        // The same steps as a start from Siri or Shortcuts (V2Start).
+        if V2Start.prepare(session, isRunning: wasRunning, context: modelContext) == .ticked, let goal = session.goal {
             if case .countPerDay? = goal.cardStatus().kind, var toast = CompletionIsland.toast(for: session, now: .now) {
                 toast.actions = [.undo]
                 CompletionIsland.shared.show(toast)   // dots fill in the island (haptic included)
@@ -225,8 +224,6 @@ extension ContentView {
             }
             return
         }
-        let wasRunning = timerManager?.activeSession?.id == session.id
-        if let goalID = session.goal?.id { NudgeLedger.shared.resolve(goalID: goalID, outcome: .started) }
         handleTimerToggle(for: session)
         if !wasRunning, timerManager?.activeSession?.id == session.id {
             navigation.showNowPlaying = true
@@ -263,7 +260,8 @@ extension ContentView {
             onAdjustStartTime: { adjustment in
                 handleStartTimeAdjustment(for: session, adjustment: adjustment)
             },
-            onMarkDone: { markDoneV2(session) }
+            onMarkDone: { markDoneV2(session) },
+            onTargetAlertChanged: { timerManager?.rescheduleGoalDoneNotification() }
         )
     }
 

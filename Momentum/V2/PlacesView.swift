@@ -14,6 +14,8 @@ import UserNotifications
 struct PlacesView: View {
     @State private var store = PlaceStore.shared
     @State private var setting: MomentPlace?
+    @State private var checkingWiFi: MomentPlace?
+    @State private var noWiFi = false
 
     var body: some View {
         Form {
@@ -33,6 +35,7 @@ struct PlacesView: View {
                         })) {
                             ForEach(PlaceStore.radii, id: \.self) { Text("\(Int($0)) m").tag($0) }
                         }
+                        wifiRow(kind, place)
                         Button("Change \(kind.displayName.lowercased())…") { setting = kind }
                         Button("Remove", role: .destructive) { store.set(kind, nil) }
                     } else {
@@ -44,6 +47,54 @@ struct PlacesView: View {
         .glowForm()
         .navigationTitle("Places")
         .sheet(item: $setting) { kind in PlaceSetupSheet(kind: kind) }
+        .alert("No Wi-Fi found", isPresented: $noWiFi) {
+            Button("OK", role: .cancel) {}
+        } message: {
+            Text("Join the Wi-Fi there first. Momentum also needs location access to see which network you're on.")
+        }
+    }
+
+    /// "Wi-Fi: Flat 4" with Remove, or "Use the Wi-Fi I'm on".
+    @ViewBuilder
+    private func wifiRow(_ kind: MomentPlace, _ place: SavedPlace) -> some View {
+        if let wifi = place.wifi {
+            LabeledContent("Wi-Fi", value: wifi)
+                .swipeActions {
+                    Button("Forget", role: .destructive) {
+                        var changed = place; changed.wifi = nil; store.set(kind, changed)
+                    }
+                }
+                .contextMenu {
+                    Button("Forget this Wi-Fi", systemImage: "wifi.slash", role: .destructive) {
+                        var changed = place; changed.wifi = nil; store.set(kind, changed)
+                    }
+                }
+        } else {
+            Button {
+                Task { await useCurrentWiFi(kind, place) }
+            } label: {
+                HStack {
+                    Label("Use the Wi-Fi I'm on", systemImage: "wifi")
+                    if checkingWiFi == kind { Spacer(); ProgressView() }
+                }
+            }
+            .disabled(checkingWiFi != nil)
+        }
+    }
+
+    private func useCurrentWiFi(_ kind: MomentPlace, _ place: SavedPlace) async {
+        checkingWiFi = kind
+        defer { checkingWiFi = nil }
+        // iOS only names the network for apps with location access.
+        if PlaceMonitor.shared.authorization == .notDetermined { _ = await PlaceMonitor.shared.currentLocation() }
+        guard let ssid = await PlaceMonitor.currentWiFi() else {
+            noWiFi = true
+            return
+        }
+        var changed = place
+        changed.wifi = ssid
+        store.set(kind, changed)
+        store.entered(kind)
     }
 
     private var nowText: String {
