@@ -88,3 +88,12 @@ struct RatingPromptTests {
         #expect(RatingPrompt.shouldAsk(s, version: "2.1", now: now.addingTimeInterval(121 * 86_400)))
     }
 }
+
+extension SessionTimerManagerTests {
+    @Test("Siri lookups reuse one database container")
+    func siriLookupsShareTheContainer() throws {
+        let a = try createSharedModelContainer()
+        let b = try createSharedModelContainer()
+        #expect(a === b)
+    }
+}

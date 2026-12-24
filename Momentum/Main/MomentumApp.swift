@@ -248,6 +248,8 @@ struct MomentumApp: App {
     }()
     
     init() {
+        // Siri and Shortcuts lookups reuse this container instead of opening a second one.
+        SharedModelContainer.use(sharedModelContainer)
         // Control Center can start a session with the app in the background.
         SessionControlSource.install(sharedModelContainer)
         SubscriptionManager.shared.start()

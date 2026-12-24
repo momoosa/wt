@@ -201,7 +201,7 @@ struct GetWeatherRecommendationsIntent: AppIntent {
         weatherManager.refreshWeatherIfNeeded()
         
         // Access SwiftData directly
-        let container = try ModelContainer(for: Goal.self, Day.self, GoalSession.self)
+        let container = try createSharedModelContainer()
         let context = ModelContext(container)
         
         let descriptor = FetchDescriptor<Goal>()
@@ -451,8 +451,34 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible {
 
 // MARK: - Shared Model Container
 
-/// Creates a model container that accesses the shared app group database
+/// One container per process for the shared database. Opening a second iCloud-synced
+/// container on the same file (as each Siri lookup used to) can crash a later save while
+/// SwiftData merges history. The app registers its own container at launch; other
+/// processes (intents run outside the app) build one once and keep it.
+enum SharedModelContainer {
+    private static let lock = NSLock()
+    nonisolated(unsafe) private static var container: ModelContainer?
+
+    static func use(_ container: ModelContainer) {
+        lock.withLock { Self.container = container }
+    }
+
+    static func get(orMake make: () throws -> ModelContainer) throws -> ModelContainer {
+        try lock.withLock {
+            if let container { return container }
+            let made = try make()
+            container = made
+            return made
+        }
+    }
+}
+
+/// The shared app group database (the app's own container when running in the app).
 func createSharedModelContainer() throws -> ModelContainer {
+    try SharedModelContainer.get(orMake: makeSharedModelContainer)
+}
+
+private func makeSharedModelContainer() throws -> ModelContainer {
     let schema = Schema([
         Goal.self,
         Day.self,

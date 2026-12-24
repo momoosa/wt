@@ -443,21 +443,21 @@ public extension GoalSession {
     
     /// Update the cached target from the goal's current schedule
     /// Call this when the goal's schedule changes
+    /// Writes only what changed. Assigning an equal value still marks the session changed,
+    /// and saving a changed session that another context has since updated writes back
+    /// all of its stale fields (undoing, say, a skip made from Siri or the widget).
     func updateDailyTarget() {
         guard let goal = goal, let day = day else {
-            self.unifiedTargetValue = 0
+            if unifiedTargetValue != 0 { unifiedTargetValue = 0 }
             return
         }
-        
-        let calendar = Calendar.current
-        let weekday = calendar.component(.weekday, from: day.startDate)
-        self.targetUnitRawValue = goal.targetUnit.rawValue
-        
-        if goal.isScheduledDay(weekday) {
-            self.unifiedTargetValue = goal.unifiedTarget(for: weekday)
-        } else {
-            self.unifiedTargetValue = 0
-        }
+
+        let weekday = Calendar.current.component(.weekday, from: day.startDate)
+        let unit = goal.targetUnit.rawValue
+        if targetUnitRawValue != unit { targetUnitRawValue = unit }
+
+        let target = goal.isScheduledDay(weekday) ? goal.unifiedTarget(for: weekday) : 0
+        if unifiedTargetValue != target { unifiedTargetValue = target }
     }
 }
 
