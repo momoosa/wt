@@ -159,13 +159,20 @@ final class PatternSuggestionStore {
     func accept(_ s: PatternSuggestion, now: Date = .now) {
         switch s.action {
         case .add(var moment):
+            let before = MomentStore.shared.moments.first { $0.id == moment.id } ?? moment
             moment.includedGoals.insert(s.goalID)
             moment.excludedGoals.remove(s.goalID)
             MomentStore.shared.upsert(moment)
-            toast("Added to \(moment.name)")
+            ToastConfig.post("Added to \(moment.name)") { [weak self] in
+                MomentStore.shared.upsert(before)
+                self?.undecide(s)
+            }
         case .create(let moment):
             MomentStore.shared.upsert(moment)
-            toast("New moment: \(moment.name)")
+            ToastConfig.post("New moment: \(moment.name)") { [weak self] in
+                MomentStore.shared.delete(moment.id)
+                self?.undecide(s)
+            }
         }
         decide(s, until: .distantFuture, now: now)
     }
@@ -176,15 +183,17 @@ final class PatternSuggestionStore {
 
     func never(_ s: PatternSuggestion, now: Date = .now) { decide(s, until: .distantFuture, now: now) }
 
+    /// Undo of an accept: the suggestion can come back.
+    private func undecide(_ s: PatternSuggestion) {
+        hiddenUntil[s.id] = nil
+        UserDefaults.v2.set(hiddenUntil, forKey: Self.decidedKey)
+    }
+
     private func decide(_ s: PatternSuggestion, until: Date, now: Date) {
         hiddenUntil[s.id] = until
         lastDay = now.yearMonthDayID(with: .current)
         UserDefaults.v2.set(hiddenUntil, forKey: Self.decidedKey)
         UserDefaults.v2.set(lastDay, forKey: Self.lastKey)
-    }
-
-    private func toast(_ message: String) {
-        NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: message)
     }
 }
 

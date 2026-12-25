@@ -83,13 +83,26 @@ struct GoalDetailV2View: View {
                 Text(remainingLine)
                     .font(Glow.body(13))
                     .foregroundStyle(Glow.inkSoft)
-                if let absence = TodayAbsence.reason(goal: goal, session: session, isOnTodayList: isOnTodayList) {
-                    Label("Not on Today: \(absence)", systemImage: "eye.slash")
-                        .font(Glow.body(13, weight: .bold))
-                        .foregroundStyle(Glow.inkSoft)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(14)
-                        .glowCard()
+                if let absence = TodayAbsence.absence(goal: goal, session: session, isOnTodayList: isOnTodayList) {
+                    VStack(alignment: .leading, spacing: 10) {
+                        Label("Not on Today: \(absence.text)", systemImage: "eye.slash")
+                            .font(Glow.body(13, weight: .bold))
+                            .foregroundStyle(Glow.inkSoft)
+                        if absence.canShowAnyway {
+                            Button("Show today anyway") {
+                                withAnimation { ShowAnywayStore.shared.set(true, for: goal.id) }
+                            }
+                            .font(Glow.body(13, weight: .bold))
+                            .foregroundStyle(Glow.ink)
+                            .padding(.horizontal, 14)
+                            .frame(minHeight: 36)
+                            .background(Glow.paper, in: Capsule())
+                            .buttonStyle(.plain)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(14)
+                    .glowCard()
                 }
 
                 if let insight, !dismissedInsight {
@@ -179,8 +192,11 @@ struct GoalDetailV2View: View {
 
     /// Hidden from Today and Goals; restore it from Goals → Archived.
     private func archive() {
-        GoalManager.toggleArchive(goal, context: modelContext)
-        NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: "“\(goal.title)” archived")
+        let goal = goal, context = modelContext
+        GoalManager.toggleArchive(goal, context: context)
+        ToastConfig.post("“\(goal.title)” archived") {
+            if goal.status == .archived { GoalManager.toggleArchive(goal, context: context) }
+        }
         dismiss()
     }
 

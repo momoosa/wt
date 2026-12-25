@@ -172,6 +172,12 @@ struct GoalsTabV2: View {
         guard (goal.status == .archived) != archive else { return }
         withAnimation(.snappy) { GoalManager.toggleArchive(goal, context: modelContext) }
         goalToDelete = nil
+        guard archive else { return }
+        let context = modelContext
+        ToastConfig.post("“\(goal.title)” archived") {
+            guard goal.status == .archived else { return }
+            withAnimation(.snappy) { GoalManager.toggleArchive(goal, context: context) }
+        }
     }
 
     /// Archived goals: off Today and out of the numbers, history kept. Collapsed by default.

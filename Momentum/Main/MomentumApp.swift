@@ -198,7 +198,10 @@ struct MomentumApp: App {
             Day.self,
             HistoricalSession.self
         ])
-        
+
+        // Debug: sample data on a temporary database for App Store screenshots.
+        if ScreenshotMode.isOn { return MainActor.assumeIsolated { ScreenshotMode.makeContainer(schema: schema) } }
+
         // Use App Group container for widget access
         let appGroupIdentifier = "group.com.moosa.momentum.ios"
         
@@ -250,6 +253,8 @@ struct MomentumApp: App {
     init() {
         // Siri and Shortcuts lookups reuse this container instead of opening a second one.
         SharedModelContainer.use(sharedModelContainer)
+        // Crash and hang reports from MetricKit, kept for Me → Crash reports.
+        CrashReports.shared.start()
         // Control Center can start a session with the app in the background.
         SessionControlSource.install(sharedModelContainer)
         SubscriptionManager.shared.start()

@@ -28,7 +28,9 @@ enum V2Keys {
 }
 
 extension UserDefaults {
-    static var v2: UserDefaults { UserDefaults(suiteName: V2Keys.appGroup) ?? .standard }
+    static var v2: UserDefaults {
+        UserDefaults(suiteName: ScreenshotMode.isOn ? ScreenshotMode.suite : V2Keys.appGroup) ?? .standard
+    }
 }
 
 // MARK: - JSON file helper
@@ -37,7 +39,7 @@ enum V2File {
     static func url(_ name: String) -> URL {
         let base = FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: V2Keys.appGroup)
             ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let dir = base.appendingPathComponent("v2", isDirectory: true)
+        let dir = base.appendingPathComponent(ScreenshotMode.isOn ? ScreenshotMode.folderName : "v2", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         return dir.appendingPathComponent(name)
     }
@@ -202,7 +204,42 @@ final class MomentStore {
     }
 }
 
-// MARK: - Later
+// MARK: - Show anyway
+
+/// Goals brought onto Today for the rest of the day despite their limits or moments
+/// (for when, say, you're away and a home-only goal would never show).
+@MainActor
+@Observable
+final class ShowAnywayStore {
+    static let shared = ShowAnywayStore()
+    private static let key = "v2.showAnyway"
+
+    /// Goal ID → the day it was shown on.
+    private(set) var days: [String: String]
+
+    private init() {
+        days = (UserDefaults.v2.dictionary(forKey: Self.key) as? [String: String]) ?? [:]
+    }
+
+    func isOn(_ goalID: UUID, now: Date = .now) -> Bool {
+        days[goalID.uuidString] == CompletionIsland.dayKey(now)
+    }
+
+    func goals(now: Date = .now) -> Set<UUID> {
+        let today = CompletionIsland.dayKey(now)
+        return Set(days.filter { $0.value == today }.compactMap { UUID(uuidString: $0.key) })
+    }
+
+    func set(_ on: Bool, for goalID: UUID, now: Date = .now) {
+        let today = CompletionIsland.dayKey(now)
+        var next = days.filter { $0.value == today }   // drop old days
+        next[goalID.uuidString] = on ? today : nil
+        guard next != days else { return }
+        days = next
+        UserDefaults.v2.set(days, forKey: Self.key)
+    }
+}
+
 
 /// Goals set aside with "Later": out of the top three until the time passes.
 @MainActor

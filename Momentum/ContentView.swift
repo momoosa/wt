@@ -430,7 +430,9 @@ struct ContentView: View {
             goalEditorViewModel = GoalEditorViewModel()
         }
         .onReceive(NotificationCenter.default.publisher(for: NSNotification.Name("ShowToast"))) { notification in
-            if let message = notification.object as? String {
+            if let config = notification.object as? ToastConfig {
+                navigation.toastConfig = config
+            } else if let message = notification.object as? String {
                 navigation.toastConfig = ToastConfig(
                     message: message,
                     showUndo: false

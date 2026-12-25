@@ -395,7 +395,7 @@ extension MomentConditionState {
 
 // MARK: - Tiles (§5)
 
-private struct TriggerTileView: View {
+struct TriggerTileView: View {
     let tile: TriggerTile
     let now: Date
     let places: [MomentPlace: SavedPlace]
@@ -677,7 +677,7 @@ private struct PlaceSnapshot {
 
 // MARK: - Pill and background
 
-private struct StatusPill: View {
+struct StatusPill: View {
     let headline: MomentHeadline
     var body: some View {
         Text(headline.pill)

@@ -27,6 +27,15 @@ struct ToastConfig: Identifiable, Equatable {
     }
 }
 
+extension ToastConfig {
+    /// Shows a toast from anywhere; with `undo`, it offers Undo.
+    @MainActor
+    static func post(_ message: String, undo: (() -> Void)? = nil) {
+        let config = ToastConfig(message: message, showUndo: undo != nil, onUndo: undo)
+        NotificationCenter.default.post(name: NSNotification.Name("ShowToast"), object: config)
+    }
+}
+
 /// Toast view that appears above the bottom toolbar
 struct ToastView: View {
     let config: ToastConfig

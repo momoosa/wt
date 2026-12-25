@@ -363,6 +363,28 @@ struct MomentumAppShortcutsProvider: AppShortcutsProvider {
         )
         
         AppShortcut(
+            intent: SkipGoalTodayIntent(),
+            phrases: [
+                "Skip \(\.$goal) in \(.applicationName)",
+                "Skip \(\.$goal) today in \(.applicationName)",
+                "Skip my \(\.$goal) in \(.applicationName)"
+            ],
+            shortTitle: "Skip Today",
+            systemImageName: "forward.fill"
+        )
+
+        AppShortcut(
+            intent: GoalProgressIntent(),
+            phrases: [
+                "How much \(\.$goal) is left in \(.applicationName)",
+                "How's my \(\.$goal) going in \(.applicationName)",
+                "\(\.$goal) progress in \(.applicationName)"
+            ],
+            shortTitle: "Goal Progress",
+            systemImageName: "chart.bar.fill"
+        )
+
+        AppShortcut(
             intent: StopGoalTimerIntent(),
             phrases: [
                 "Stop my timer in \(.applicationName)",
@@ -449,29 +471,104 @@ enum IntentError: Error, CustomLocalizedStringResourceConvertible {
     }
 }
 
-// MARK: - Shared Model Container
+// MARK: - Skip a goal today
 
-/// One container per process for the shared database. Opening a second iCloud-synced
-/// container on the same file (as each Siri lookup used to) can crash a later save while
-/// SwiftData merges history. The app registers its own container at launch; other
-/// processes (intents run outside the app) build one once and keep it.
-enum SharedModelContainer {
-    private static let lock = NSLock()
-    nonisolated(unsafe) private static var container: ModelContainer?
+struct SkipGoalTodayIntent: AppIntent {
+    static var title: LocalizedStringResource = "Skip Goal Today"
+    static var description = IntentDescription("Skip a goal for today. It's back tomorrow.")
+    static var openAppWhenRun: Bool = false
 
-    static func use(_ container: ModelContainer) {
-        lock.withLock { Self.container = container }
-    }
+    @Parameter(title: "Goal")
+    var goal: GoalEntity
 
-    static func get(orMake make: () throws -> ModelContainer) throws -> ModelContainer {
-        try lock.withLock {
-            if let container { return container }
-            let made = try make()
-            container = made
-            return made
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        // The main context: Today updates at once, and it's the context the app saves from.
+        let context = try createSharedModelContainer().mainContext
+        guard let selected = try GoalIntentLookup.goal(goal.id, in: context) else { throw IntentError.goalNotFound }
+        if let running = SessionTimerStore()?.currentSessionID,
+           running == (try GoalIntentLookup.todaySession(of: selected, in: context))?.id.uuidString {
+            return .result(dialog: "\(selected.title) is running. Stop it first, then skip.")
         }
+        let session = try GoalIntentLookup.todaySession(of: selected, in: context, create: true)!
+        if session.status == .skipped {
+            return .result(dialog: "\(selected.title) is already skipped for today.")
+        }
+        session.status = .skipped
+        try context.save()
+        NotificationCenter.default.post(name: NSNotification.Name("SessionTimerExternalChange"), object: nil)
+        #if canImport(WidgetKit)
+        WidgetKit.WidgetCenter.shared.reloadAllTimelines()
+        #endif
+        return .result(dialog: "Skipped \(selected.title) for today. It's back tomorrow.")
     }
 }
+
+// MARK: - How much is left
+
+struct GoalProgressIntent: AppIntent {
+    static var title: LocalizedStringResource = "Goal Progress"
+    static var description = IntentDescription("How much of a goal is done, and what's left.")
+    static var openAppWhenRun: Bool = false
+
+    @Parameter(title: "Goal")
+    var goal: GoalEntity
+
+    @MainActor
+    func perform() async throws -> some IntentResult & ProvidesDialog {
+        let context = try createSharedModelContainer().mainContext
+        guard let selected = try GoalIntentLookup.goal(goal.id, in: context) else { throw IntentError.goalNotFound }
+        return .result(dialog: IntentDialog(stringLiteral: GoalIntentLookup.progressSentence(selected)))
+    }
+}
+
+/// Shared by the Siri intents.
+@MainActor
+enum GoalIntentLookup {
+    static func goal(_ id: String, in context: ModelContext) throws -> Goal? {
+        guard let uuid = UUID(uuidString: id) else { return nil }
+        return try context.fetch(FetchDescriptor<Goal>(predicate: #Predicate { $0.id == uuid })).first
+    }
+
+    /// Today's session for the goal; with `create`, made (with today's Day) when missing.
+    static func todaySession(of goal: Goal, in context: ModelContext, create: Bool = false,
+                             now: Date = .now, calendar: Calendar = .current) throws -> GoalSession? {
+        let dayID = now.yearMonthDayID(with: calendar)
+        if let s = (goal.goalSessions ?? []).first(where: { $0.day?.id == dayID }) { return s }
+        guard create else { return nil }
+        let day: Day
+        if let existing = try context.fetch(FetchDescriptor<Day>(predicate: #Predicate { $0.id == dayID })).first {
+            day = existing
+        } else {
+            let start = calendar.startOfDay(for: now)
+            day = Day(start: start, end: calendar.date(byAdding: .day, value: 1, to: start) ?? start.addingTimeInterval(86_400), calendar: calendar)
+            context.insert(day)
+        }
+        let session = GoalSession(title: goal.title, goal: goal, day: day)
+        context.insert(session)
+        return session
+    }
+
+    /// "Reading: 40 of 120 min this week, 80 min to go." Done goals say so.
+    static func progressSentence(_ goal: Goal, now: Date = .now) -> String {
+        let status = goal.cardStatus(now: now)
+        let lead = "\(goal.title): \(status.line)"
+        if status.fraction >= 1 { return lead + ". That's done." }
+        if let remaining = remainingMinutes(status), remaining > 0 {
+            return lead + ", \(EditorFormat.minutes(remaining)) to go."
+        }
+        return lead + "."
+    }
+
+    /// Minutes left, read from "20 of 60 min".
+    static func remainingMinutes(_ status: GoalCardStatus) -> Int? {
+        let numbers = status.short.split(whereSeparator: { !$0.isNumber }).compactMap { Int($0) }
+        guard status.short.contains("min"), numbers.count >= 2 else { return nil }
+        return max(0, numbers[1] - numbers[0])
+    }
+}
+
+// MARK: - Shared Model Container
 
 /// The shared app group database (the app's own container when running in the app).
 func createSharedModelContainer() throws -> ModelContainer {

@@ -7,6 +7,7 @@
 //
 
 import SwiftUI
+import StoreKit
 import MomentumKit
 
 struct MeV2View: View {
@@ -20,6 +21,9 @@ struct MeV2View: View {
     @State private var paired = PairedAppsManager.shared
     @State private var windDown = WindDownManager.shared
     @AppStorage(V2Keys.useV2) private var useV2 = true
+    @State private var crashReports = CrashReports.shared
+    @Environment(\.requestReview) private var requestReview
+    @Environment(\.openURL) private var openURL
 
     var body: some View {
         ScrollView {
@@ -82,6 +86,14 @@ struct MeV2View: View {
                     Divider().padding(.leading, 56)
                     row("Replay onboarding", "sparkles", action: onReplayOnboarding)
                     Divider().padding(.leading, 56)
+                    row("Rate Momentum", "star.fill", action: rate)
+                    Divider().padding(.leading, 56)
+                    if !crashReports.files.isEmpty {
+                        link("Crash reports", "ladybug.fill", "\(crashReports.files.count)") {
+                            CrashReportsView()
+                        }
+                        Divider().padding(.leading, 56)
+                    }
                     Toggle(isOn: $useV2) {
                         HStack(spacing: 12) {
                             icon("paintbrush.fill")
@@ -93,6 +105,7 @@ struct MeV2View: View {
                 .glowCard()
 
                 #if DEBUG
+                ScreenshotModeSection()
                 DebugToastsSection(goals: goals, onShowToday: onShowToday)
                 #endif
             }
@@ -102,6 +115,20 @@ struct MeV2View: View {
         .background(Glow.paper.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task { await permissions.refresh() }
+    }
+
+    /// The App Store's review page; outside App Store installs (Xcode, TestFlight) the
+    /// system rating prompt instead, which shows in Xcode builds.
+    private func rate() {
+        Task {
+            if case .verified(let transaction)? = try? await AppTransaction.shared,
+               let appID = transaction.appID,
+               let url = URL(string: "https://apps.apple.com/app/id\(appID)?action=write-review") {
+                openURL(url)
+            } else {
+                requestReview()
+            }
+        }
     }
 
     private func icon(_ name: String) -> some View {

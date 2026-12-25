@@ -215,6 +215,10 @@ extension CompletionIsland {
             t.showsMood = !status.isTick
             t.duration = 6
         }
+        if session.markedComplete {
+            t.actions = [.undo]
+            t.showsMood = false   // room for Undo
+        }
         return t
     }
 
@@ -339,16 +343,21 @@ private struct PlannerChips: View {
 
 // MARK: - Content
 
-private struct IslandContent: View {
+struct IslandContent: View {
     let toast: IslandToast
     let island: CompletionIsland
 
     var body: some View {
-        if toast.isDayDone {
-            DayDoneContent(toast: toast, island: island)
-        } else {
-            standard
+        Group {
+            if toast.isDayDone {
+                DayDoneContent(toast: toast, island: island)
+            } else {
+                standard
+            }
         }
+        // There's no close button: VoiceOver gets a Dismiss action and the scrub gesture.
+        .accessibilityAction(named: "Dismiss") { island.dismiss() }
+        .accessibilityAction(.escape) { island.dismiss() }
     }
 
     private var standard: some View {

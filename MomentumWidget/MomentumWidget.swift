@@ -127,7 +127,9 @@ struct Provider: AppIntentTimelineProvider {
             return nil
         }
         let storeURL = containerURL.appendingPathComponent("default.store")
-        let modelConfiguration = ModelConfiguration(url: storeURL)
+        // Only the app syncs with iCloud: a second syncing store on the same file risks
+        // conflicting history (and the widget only reads).
+        let modelConfiguration = ModelConfiguration(schema: schema, url: storeURL, cloudKitDatabase: .none)
         guard let container = try? ModelContainer(for: schema, configurations: [modelConfiguration]) else {
             print("❌ Widget: Failed to create model container")
             return nil

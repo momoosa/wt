@@ -583,7 +583,7 @@ extension ToggleTimerIntent {
         
         let storeURL = containerURL.appendingPathComponent("default.store")
         
-        guard let container = try? ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)]) else {
+        guard let container = try? SharedModelContainer.local(schema) else {
             print("❌ Intent: Failed to create model container for Live Activity")
             return
         }
@@ -676,7 +676,7 @@ extension ToggleTimerIntent {
         
         let storeURL = containerURL.appendingPathComponent("default.store")
         
-        guard let container = try? ModelContainer(for: schema, configurations: [ModelConfiguration(url: storeURL)]) else {
+        guard let container = try? SharedModelContainer.local(schema) else {
             print("❌ Intent: Failed to create model container")
             return 0
         }

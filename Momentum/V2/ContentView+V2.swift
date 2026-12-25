@@ -77,7 +77,10 @@ extension ContentView {
         .onAppear {
             CompletionIsland.shared.onAction = { action, toast in
                 if action == .undo, let id = toast.sessionID, let session = sessions.first(where: { $0.id == id }) {
-                    withAnimation { V2Tick.undoLast(session, context: modelContext) }
+                    // A hand-marked goal is un-marked; a tick is taken back.
+                    if session.markedComplete { markNotDoneV2(session) } else {
+                        withAnimation { V2Tick.undoLast(session, context: modelContext) }
+                    }
                     return
                 }
                 guard action == .stop, let id = toast.sessionID,

@@ -25,38 +25,55 @@ enum TodayAbsence {
         /// Names of the enabled moments it waits for, when only those bring it up.
         var waitsFor: [String] = []
         var setAsideUntil: Date?
+        /// Brought onto Today for the rest of the day with "Show today anyway".
+        var shownAnyway = false
+    }
+
+    struct Absence: Equatable {
+        var text: String
+        /// A limit or a moment keeps it off: "Show today anyway" can bring it back.
+        var canShowAnyway = false
     }
 
     /// nil when it's on Today's list (at the top or under Later).
-    static func reason(_ i: Inputs) -> String? {
+    static func reason(_ i: Inputs) -> String? { absence(i)?.text }
+
+    static func absence(_ i: Inputs) -> Absence? {
         if !i.isOnTodayList {
-            return i.focusFilterActive ? "Hidden by the Focus that's on" : "Not planned for today"
+            return Absence(text: i.focusFilterActive ? "Hidden by the Focus that's on" : "Not planned for today")
         }
-        if i.state == .resting { return "Resting, so it stays off Today until you bring it back" }
+        if i.state == .resting { return Absence(text: "Resting, so it stays off Today until you bring it back") }
         if i.isSkipped { return nil }
-        if i.isDone { return "Done for today, so it's in Today's done list" }
-        for limit in i.limits {
-            switch limit {
-            case .onlyBefore(let m) where i.minute >= m:
-                return "Only shows before \(EditorFormat.clock(m))"
-            case .onlyAfter(let m) where i.minute < m:
-                return "Shows from \(EditorFormat.clock(m))"
-            case .window(let s, let e) where i.minute < s || i.minute >= e:
-                return "Only shows \(EditorFormat.clock(s))–\(EditorFormat.clock(e))"
-            case .days(let d) where !d.contains(i.weekday):
-                return "\(limit.label), so not today"
-            case .onlyAtHome where i.place != nil && i.place != .home:
-                return "Only at home, and Momentum thinks you're out"
-            case .notDuringWorkFocus where i.focus == .work:
-                return "Hidden while Work Focus is on"
-            default: continue
+        if i.isDone { return Absence(text: "Done for today, so it's in Today's done list") }
+        if !i.shownAnyway {
+            for limit in i.limits {
+                let text: String?
+                switch limit {
+                case .onlyBefore(let m) where i.minute >= m:
+                    text = "Only shows before \(EditorFormat.clock(m))"
+                case .onlyAfter(let m) where i.minute < m:
+                    text = "Shows from \(EditorFormat.clock(m))"
+                case .window(let s, let e) where i.minute < s || i.minute >= e:
+                    text = "Only shows \(EditorFormat.clock(s))–\(EditorFormat.clock(e))"
+                case .days(let d) where !d.contains(i.weekday):
+                    text = "\(limit.label), so not today"
+                case .onlyAtHome where i.place != nil && i.place != .home:
+                    text = "Waiting for Home: you're away"
+                case .notDuringWorkFocus where i.focus == .work:
+                    text = "Hidden while Work Focus is on"
+                default:
+                    text = nil
+                }
+                if let text { return Absence(text: text, canShowAnyway: true) }
+            }
+            if !i.waitsFor.isEmpty {
+                let names = ListFormatter.localizedString(byJoining: i.waitsFor)
+                let tail = i.waitsFor.count == 1 ? "it isn't on right now" : "none is on right now"
+                return Absence(text: "Waiting for \(names): \(tail)", canShowAnyway: true)
             }
         }
-        if !i.waitsFor.isEmpty {
-            return "Waits for " + ListFormatter.localizedString(byJoining: i.waitsFor)
-        }
         if let until = i.setAsideUntil {
-            return "Set aside until \(until.formatted(date: .omitted, time: .shortened))"
+            return Absence(text: "Set aside until \(until.formatted(date: .omitted, time: .shortened))")
         }
         return nil
     }
@@ -65,6 +82,12 @@ enum TodayAbsence {
     @MainActor
     static func reason(goal: Goal, session: GoalSession, isOnTodayList: Bool, now: Date = .now,
                        calendar: Calendar = .current) -> String? {
+        absence(goal: goal, session: session, isOnTodayList: isOnTodayList, now: now, calendar: calendar)?.text
+    }
+
+    @MainActor
+    static func absence(goal: Goal, session: GoalSession, isOnTodayList: Bool, now: Date = .now,
+                        calendar: Calendar = .current) -> Absence? {
         let c = calendar.dateComponents([.hour, .minute, .weekday], from: now)
         let state = goal.focusState
         let settings = goal.v2Settings
@@ -78,7 +101,7 @@ enum TodayAbsence {
         }()
         let waits = onlyByMoments && !mine.isEmpty && !mine.contains { $0.isActive(in: context) }
         let eval = goal.rhythmEvaluation(now: now)
-        return reason(Inputs(
+        return absence(Inputs(
             isOnTodayList: isOnTodayList,
             focusFilterActive: FocusFilterStore.shared.isFocusFilterActive,
             state: state,
@@ -90,7 +113,8 @@ enum TodayAbsence {
             place: PlaceStore.shared.current,
             focus: FocusFilterStore.shared.activeFocus,
             waitsFor: waits ? mine.map(\.name) : [],
-            setAsideUntil: LaterStore.shared.date(for: goal.id, now: now)
+            setAsideUntil: LaterStore.shared.date(for: goal.id, now: now),
+            shownAnyway: ShowAnywayStore.shared.isOn(goal.id, now: now)
         ))
     }
 }

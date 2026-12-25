@@ -45,6 +45,7 @@ struct TodayV3View: View {
     @State private var dayStrip = DayStripModel()
     @State private var momentStore = MomentStore.shared
     @State private var laterStore = LaterStore.shared
+    @State private var showAnyway = ShowAnywayStore.shared
     @State private var finishBy = FinishByStore.shared
     @State private var scrollState = TodayScrollState()
     @State private var showAllSkipped = false
@@ -62,7 +63,7 @@ struct TodayV3View: View {
             let snap = TodaySnapshot(sessions: sessions, now: now, dayStrip: dayStrip,
                                      weatherCondition: weatherCondition, moments: momentStore.moments, later: laterStore,
                                      runningGoalID: sessions.first { $0.id == activeSessionID }?.goal?.id,
-                                     promise: finishBy.current)
+                                     promise: finishBy.current, showAnyway: showAnyway.goals(now: now))
             let sections = Self.pills(for: snap)
             ScrollViewReader { proxy in
             ScrollView {
@@ -200,7 +201,22 @@ struct TodayV3View: View {
                         }
                     }
 
-                    if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 && snap.skipped.isEmpty {
+                    if !snap.hiddenNow.isEmpty {
+                        GlowSectionLabel(text: "Hidden right now").padding(.top, 6)
+                            .sectionAnchor(TodaySection.hidden, in: $sectionY)
+                        VStack(spacing: 8) {
+                            ForEach(snap.hiddenNow) { session in
+                                HiddenRow(session: session, now: now) {
+                                    guard let id = session.goal?.id else { return }
+                                    withAnimation { showAnyway.set(true, for: id, now: now) }
+                                }
+                                .onTapGesture { onOpen(session) }
+                                .transition(.opacity)
+                            }
+                        }
+                    }
+
+                    if snap.openIDs.isEmpty && snap.done.isEmpty && snap.hiddenTickingOver == 0 && snap.resting == 0 && snap.skipped.isEmpty && snap.hiddenNow.isEmpty {
                         EmptyToday()
                     } else if snap.isDayDone {
                         // The card already offers the held-back goals; just say what's paused.
@@ -320,6 +336,9 @@ struct TodayV3View: View {
         if !snap.skipped.isEmpty {
             pills.append(SectionPill(id: .skipped, title: "Skipped", symbol: "forward.fill", count: snap.skipped.count))
         }
+        if !snap.hiddenNow.isEmpty {
+            pills.append(SectionPill(id: .hidden, title: "Hidden", symbol: "eye.slash", count: snap.hiddenNow.count))
+        }
         return pills
     }
 
@@ -345,6 +364,7 @@ enum TodaySection: Hashable {
     case later(String)
     case done
     case skipped
+    case hidden
 }
 
 // MARK: - Done toast
@@ -407,12 +427,14 @@ struct TodaySnapshot {
     var resting = 0
     /// Skipped for today; back tomorrow.
     var skipped: [GoalSession] = []
+    /// Kept off Today right now by a limit (time, days, home only) or by waiting for a moment.
+    var hiddenNow: [GoalSession] = []
     /// Nothing left to do or waiting, and at least one thing done.
     var isDayDone: Bool { ranked.isEmpty && waiting.isEmpty && !done.isEmpty }
 
     init(sessions: [GoalSession], now: Date, dayStrip: DayStripModel,
          weatherCondition: WeatherCondition?, moments: [Moment], later: LaterStore, runningGoalID: UUID?,
-         promise: FinishBy? = nil) {
+         promise: FinishBy? = nil, showAnyway: Set<UUID> = []) {
         var nextPrompt: [UUID: Date] = [:]
         var states: [UUID: GoalFocus] = [:]
         var open: [GoalSession] = []
@@ -449,8 +471,10 @@ struct TodaySnapshot {
                                         sessions: sessions, runningGoalID: runningGoalID)
         // Ticking-over goals are offered when one of their moments fits (or they have none).
         var visible: [GoalSession] = []
-        for session in open where session.goal?.id == promise?.goalID || V2Ranking.isVisible(session, context: context) {
-            if session.goal?.id != promise?.goalID, states[session.id] == .tickingOver, let goal = session.goal {
+        for session in open {
+            let forced = session.goal.map { $0.id == promise?.goalID || showAnyway.contains($0.id) } ?? false
+            guard forced || V2Ranking.isVisible(session, context: context) else { hiddenNow.append(session); continue }
+            if !forced, states[session.id] == .tickingOver, let goal = session.goal {
                 let theme = goal.glowTheme.momentTheme
                 let mine = moments.filter { $0.isEnabled && $0.includes(goalID: goal.id, theme: theme) }
                 if !mine.isEmpty && !mine.contains(where: { $0.isActive(in: context) }) {
@@ -994,8 +1018,15 @@ struct LaterMenuItems: View {
     }
 
     private func pick(_ date: Date?) {
+        let before = LaterStore.shared.date(for: goalID)
         withAnimation { LaterStore.shared.set(date, for: goalID) }
         onPicked()
+        if let date {
+            let id = goalID
+            ToastConfig.post("Set aside until \(date.formatted(date: .omitted, time: .shortened))") {
+                withAnimation { LaterStore.shared.set(before, for: id) }
+            }
+        }
     }
 }
 
@@ -1070,6 +1101,52 @@ private struct SkippedRow: View {
             }
             .buttonStyle(.plain)
             .accessibilityLabel("Bring back \(session.goal?.title ?? session.title)")
+        }
+        .padding(.horizontal, 14)
+        .padding(.vertical, 10)
+        .glowCard(radius: 14, fill: AnyShapeStyle(Glow.card.opacity(0.45)))
+        .accessibilityElement(children: .contain)
+    }
+}
+
+/// A goal a limit or a moment keeps off Today right now, with why and a way to show it anyway.
+private struct HiddenRow: View {
+    let session: GoalSession
+    let now: Date
+    let onShow: () -> Void
+
+    var body: some View {
+        let theme = session.glowTheme
+        let title = session.goal?.title ?? session.title
+        let absence = session.goal.flatMap { TodayAbsence.absence(goal: $0, session: session, isOnTodayList: true, now: now) }
+        HStack(spacing: 12) {
+            GlowGlyphTile(symbol: session.goal?.glowSymbol ?? "circle", theme: theme, size: 30)
+                .saturation(0.2)
+                .opacity(0.7)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Glow.body(14, weight: .bold))
+                    .foregroundStyle(Glow.ink)
+                    .lineLimit(1)
+                if let absence {
+                    Text(absence.text)
+                        .font(Glow.body(12))
+                        .foregroundStyle(Glow.inkSoft)
+                        .lineLimit(2)
+                }
+            }
+            Spacer(minLength: 6)
+            Button(action: onShow) {
+                Text("Show today")
+                    .font(Glow.body(12, weight: .bold))
+                    .foregroundStyle(Glow.ink)
+                    .padding(.horizontal, 12)
+                    .frame(minHeight: 32)
+                    .background(Glow.paper, in: Capsule())
+                    .contentShape(Capsule())
+            }
+            .buttonStyle(.plain)
+            .accessibilityLabel("Show \(title) today anyway")
         }
         .padding(.horizontal, 14)
         .padding(.vertical, 10)
