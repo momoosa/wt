@@ -362,6 +362,7 @@ extension ContentView {
     /// The morning overview for the coming week (Me → Notifications).
     func v2ScheduleOverview() {
         V2Notifications.scheduleOverview(goals: useV2Design ? goals : [])
+        WeeklyReviewSettings.schedule()
     }
 
     func v2BecameActive() {

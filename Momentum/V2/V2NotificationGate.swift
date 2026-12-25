@@ -24,6 +24,8 @@ enum V2NotificationGate {
         guard V2Settings.isEnabled else { return true }
         // README §18.8: nudges are for focus goals (and critical ones) only.
         guard FocusStore.shared.allowsNudges(goalID: goalID) else { return false }
+        // Rest days are quiet.
+        if RestDayStore.shared.isRest(date) { return false }
         // Promoted on certain days only (a weekend moment): quiet on the others.
         if let goalID, let days = MomentPromotion.days[goalID],
            !days.contains(Calendar.current.component(.weekday, from: date)) { return false }

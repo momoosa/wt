@@ -36,7 +36,8 @@ enum V2Ranking {
         let weatherFresh = WeatherManager.shared.readingIsFresh(at: now)
         let places = PlaceStore.shared
         let located = [CLAuthorizationStatus.authorizedAlways, .authorizedWhenInUse].contains(PlaceMonitor.shared.authorization)
-        let place = places.current == .out && !located ? nil : places.current
+        let place = TravelStore.effectivePlace(places.current == .out && !located ? nil : places.current,
+                                               travelling: TravelStore.shared.isOn)
         return MomentContext(
             now: now,
             place: place,

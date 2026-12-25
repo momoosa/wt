@@ -125,7 +125,7 @@ extension Goal {
     func cardStatus(now: Date = .now) -> GoalCardStatus {
         guard let settings = rhythmSettings else {
             let pace = weeklyPace(now: now)
-            var behind = pace.isBehind
+            var behind = pace.isBehind && !RestDayStore.shared.isRest(now)
             // Promoted on certain days only: judge the pace against those days.
             if behind, let days = promotedWeekdays {
                 let base = WeekClock(fractionElapsed: pace.weekElapsed, daysLeftAfterToday: 0, now: now)
@@ -270,8 +270,16 @@ extension Goal {
         return cardStatus(settings, progress: p, clock: clock)
     }
 
+    /// The rhythm's target for this week, shrunk for the week's rest days.
+    func restAdjustedTarget(_ settings: GoalV2Settings, now: Date) -> TargetKind {
+        let rest = RestDayStore.shared.restWeekdays(in: Self.v2Week(for: now))
+        return RestDays.adjust(settings.target, restDays: rest.count)
+    }
+
     func cardStatus(_ settings: GoalV2Settings, progress p: TargetProgress, clock: WeekClock) -> GoalCardStatus {
-        let kind = settings.target
+        let week = Self.v2Week(for: clock.now)
+        let restDays = RestDayStore.shared.restWeekdays(in: week)
+        let kind = RestDays.adjust(settings.target, restDays: restDays.count)
         var status = GoalCardStatus(
             isBehind: TargetEvaluator.isBehind(kind, p, clock),
             isExtra: TargetEvaluator.isExtra(kind, p),
@@ -282,10 +290,12 @@ extension Goal {
         )
         // A goal promoted on certain days (a weekend moment, "only on Sat/Sun") isn't
         // behind on the other days — only once its days left can't cover the rest.
-        if status.isBehind, let days = promotedWeekdays {
-            let c = MomentOutlookEngine.clock(clock, weekStart: Self.v2Week(for: clock.now).start, promoted: days)
-            status.isBehind = TargetEvaluator.isBehind(kind, p, c)
+        // Rest days are left out the same way.
+        if status.isBehind, let days = RestDays.judgedDays(promoted: promotedWeekdays, rest: restDays) {
+            let c = MomentOutlookEngine.clock(clock, weekStart: week.start, promoted: days)
+            status.isBehind = !days.isEmpty && TargetEvaluator.isBehind(kind, p, c)
         }
+        if RestDayStore.shared.isRest(clock.now) { status.isBehind = false }
         switch kind {
         case .minutesPerWeek(let n):
             status.fraction = Double(p.minutesThisWeek) / Double(max(n, 1))
@@ -298,8 +308,9 @@ extension Goal {
             status.line = status.short + " this week"
             status.hasPace = true
         case .daily:
-            status.fraction = Double(p.daysDoneThisWeek.count) / 7
-            status.short = "\(p.daysDoneThisWeek.count) of 7"
+            let days = max(7 - restDays.count, 1)
+            status.fraction = Double(p.daysDoneThisWeek.count) / Double(days)
+            status.short = "\(p.daysDoneThisWeek.count) of \(days)"
             status.line = status.short + " this week"
         case .mostDays(let perWeek, _):
             let done = p.daysDoneThisWeek.count + p.absorbedDays
@@ -338,7 +349,7 @@ extension Goal {
             return RhythmEvaluation(status: cardStatus(now: now), doneToday: nil, nextCounterPrompt: nil)
         }
         let (p, clock) = rhythmProgress(settings, now: now)
-        let kind = settings.target
+        let kind = restAdjustedTarget(settings, now: now)
         var done = TargetEvaluator.isSatisfied(kind, p)
         if !done {
             switch kind {
@@ -360,7 +371,7 @@ extension Goal {
 
     func isDoneToday(_ settings: GoalV2Settings, now: Date) -> Bool {
         let (p, _) = rhythmProgress(settings, now: now)
-        let kind = settings.target
+        let kind = restAdjustedTarget(settings, now: now)
         if TargetEvaluator.isSatisfied(kind, p) { return true }
         switch kind {
         case .minutesPerWeek, .sessionsPerWeek, .mostDays:

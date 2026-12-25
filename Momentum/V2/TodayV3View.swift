@@ -47,6 +47,10 @@ struct TodayV3View: View {
     @State private var laterStore = LaterStore.shared
     @State private var showAnyway = ShowAnywayStore.shared
     @State private var finishBy = FinishByStore.shared
+    @State private var travel = TravelStore.shared
+    @State private var restDays = RestDayStore.shared
+    /// Bumped when the weekly review is closed, so it goes away.
+    @State private var reviewClosed = 0
     @State private var scrollState = TodayScrollState()
     @State private var showAllSkipped = false
     /// "Change home…" from the top card's reason.
@@ -72,6 +76,24 @@ struct TodayV3View: View {
                         RecapBannerV2(data: recap, onOpen: onOpenRecap, onClose: onCloseRecap)
                             .padding(.top, 6)
                             .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    if restDays.isRest(now) {
+                        RestDayCard().transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    if let review = weeklyReview(now: now) {
+                        WeeklyReviewCard(review: review) {
+                            WeeklyReviewSettings.close(review)
+                            withAnimation { reviewClosed += 1 }
+                        }
+                        .transition(.move(edge: .top).combined(with: .opacity))
+                    }
+
+                    if travel.isOn {
+                        TravelOnBanner().transition(.opacity)
+                    } else if let away = travel.offer(goals: goals, now: now) {
+                        TravelOfferCard(goals: away).transition(.move(edge: .top).combined(with: .opacity))
                     }
 
                     if let pattern = PatternSuggestionStore.shared.current(for: sessions, now: now) {
@@ -294,9 +316,15 @@ struct TodayV3View: View {
                 .padding(.horizontal, 16)
                 .padding(.bottom, 6)
         }
-        .task { dayStrip.load() }
+        .task {
+            dayStrip.load()
+            noteTimeZone()
+        }
         .onChange(of: scenePhase) { _, phase in
-            if phase == .active { dayStrip.load() }
+            if phase == .active {
+                dayStrip.load()
+                noteTimeZone()
+            }
         }
         .sheet(item: $placeToSet) { PlaceSetupSheet(kind: $0) }
         .navigationBarTitleDisplayMode(.large)
@@ -308,6 +336,23 @@ struct TodayV3View: View {
                 .accessibilityLabel("New goal")
             }
         }
+    }
+
+    /// Today's goals, once each.
+    private var goals: [Goal] {
+        var seen = Set<UUID>()
+        return sessions.compactMap(\.goal).filter { seen.insert($0.id).inserted }
+    }
+
+    private func noteTimeZone() {
+        travel.noteTimeZone(homeSaved: PlaceStore.shared.places[.home] != nil)
+    }
+
+    private func weeklyReview(now: Date) -> WeeklyReview? {
+        let _ = reviewClosed
+        guard let week = WeeklyReview.dueWeek(now: now) else { return nil }
+        let review = WeeklyReview.build(goals: goals, week: week, now: now)
+        return review.isEmpty || WeeklyReviewSettings.isClosed(review) ? nil : review
     }
 
     @ViewBuilder

@@ -67,9 +67,11 @@ extension Goal {
         let started = thisWeek.filter { $0.v2Elapsed(now: now) > 0 || $0.currentValue > 0 || $0.markedComplete }.count
         let elapsed = min(max(now.timeIntervalSince(week.start) / week.duration, 0), 1)
 
+        // Rest days take their share off the week's target.
+        let rest = RestDayStore.shared.restWeekdays(in: week, calendar: calendar).count
         return WeeklyPace(
             done: done,
-            target: unifiedWeeklyTarget,
+            target: unifiedWeeklyTarget * Double(7 - rest) / 7,
             sessionsThisWeek: started,
             unit: unit,
             weekElapsed: elapsed

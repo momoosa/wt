@@ -90,8 +90,14 @@ final class PlaceStore {
         PlaceMonitor.shared.refresh()
     }
 
-    func entered(_ kind: MomentPlace) { inside.insert(kind); saveInside() }
-    func left(_ kind: MomentPlace) { inside.remove(kind); saveInside() }
+    func entered(_ kind: MomentPlace) {
+        inside.insert(kind); saveInside()
+        if kind == .home { TravelStore.shared.arrivedHome() }
+    }
+    func left(_ kind: MomentPlace) {
+        inside.remove(kind); saveInside()
+        if kind == .home { TravelStore.shared.leftHome() }
+    }
 
     // MARK: Learning
 

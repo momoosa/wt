@@ -11,7 +11,7 @@ import MomentumKit
 import SwiftData
 
 /// Entity representation of a Goal for App Intents
-struct GoalEntity: AppEntity {
+struct GoalEntity: AppEntity, IndexedEntity {
     static var typeDisplayRepresentation = TypeDisplayRepresentation(name: "Goal")
     static var defaultQuery = GoalEntityQuery()
     

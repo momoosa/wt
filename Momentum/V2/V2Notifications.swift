@@ -19,7 +19,7 @@ enum V2Notifications {
     private static var center: UNUserNotificationCenter { .current() }
 
     static func isOwn(_ identifier: String) -> Bool {
-        identifier == goalDoneID || identifier == FinishByAlerts.overID || identifier.hasPrefix(intervalPrefix) || identifier.hasPrefix(overviewPrefix)
+        identifier == goalDoneID || identifier == WeeklyReviewSettings.notificationID || identifier == FinishByAlerts.overID || identifier.hasPrefix(intervalPrefix) || identifier.hasPrefix(overviewPrefix)
     }
 
     // MARK: Settings
@@ -131,7 +131,7 @@ enum V2Notifications {
         for offset in 0..<7 {
             guard let day = calendar.date(byAdding: .day, value: offset, to: calendar.startOfDay(for: now)),
                   let date = calendar.date(bySettingHour: overviewMinute / 60, minute: overviewMinute % 60, second: 0, of: day),
-                  date > now else { continue }
+                  date > now, !RestDayStore.shared.isRest(day) else { continue }
             let weekday = calendar.component(.weekday, from: day)
             let titles = overviewGoals(goals, weekday: weekday, isToday: offset == 0, now: now).prefix(overviewLimit).map(\.title)
             guard let body = overviewBody(titles) else { continue }

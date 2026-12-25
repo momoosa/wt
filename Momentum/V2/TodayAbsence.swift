@@ -110,7 +110,7 @@ enum TodayAbsence {
             limits: settings?.limits ?? [],
             minute: (c.hour ?? 0) * 60 + (c.minute ?? 0),
             weekday: c.weekday ?? 1,
-            place: PlaceStore.shared.current,
+            place: TravelStore.shared.effectivePlace,
             focus: FocusFilterStore.shared.activeFocus,
             waitsFor: waits ? mine.map(\.name) : [],
             setAsideUntil: LaterStore.shared.date(for: goal.id, now: now),

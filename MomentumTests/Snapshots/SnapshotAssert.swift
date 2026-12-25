@@ -22,6 +22,8 @@ func assertSnapshot<V: View>(
     height: CGFloat? = nil,
     schemes: [ColorScheme] = [.light, .dark],
     tolerance: Double = 0.005,
+    /// Text size to draw at. Larger sizes get their own references ("-ax3").
+    dynamicType: DynamicTypeSize = .large,
     filePath: String = #filePath,
     sourceLocation: SourceLocation = #_sourceLocation
 ) {
@@ -32,8 +34,9 @@ func assertSnapshot<V: View>(
     try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
 
     for scheme in schemes {
-        let label = "\(name)-\(scheme == .dark ? "dark" : "light")"
-        guard let image = render(view, width: width, height: height, scheme: scheme),
+        let size = dynamicType == .large ? "" : "-\(sizeName(dynamicType))"
+        let label = "\(name)\(size)-\(scheme == .dark ? "dark" : "light")"
+        guard let image = render(view, width: width, height: height, scheme: scheme, dynamicType: dynamicType),
               let png = image.pngData() else {
             Issue.record("Couldn't render \(label)", sourceLocation: sourceLocation)
             continue
@@ -55,7 +58,27 @@ func assertSnapshot<V: View>(
 }
 
 @MainActor
-private func render<V: View>(_ view: V, width: CGFloat, height: CGFloat?, scheme: ColorScheme) -> UIImage? {
+private func sizeName(_ size: DynamicTypeSize) -> String {
+    switch size {
+    case .xSmall: "xs"
+    case .small: "s"
+    case .medium: "m"
+    case .large: "l"
+    case .xLarge: "xl"
+    case .xxLarge: "xxl"
+    case .xxxLarge: "xxxl"
+    case .accessibility1: "ax1"
+    case .accessibility2: "ax2"
+    case .accessibility3: "ax3"
+    case .accessibility4: "ax4"
+    case .accessibility5: "ax5"
+    @unknown default: "other"
+    }
+}
+
+@MainActor
+private func render<V: View>(_ view: V, width: CGFloat, height: CGFloat?, scheme: ColorScheme,
+                             dynamicType: DynamicTypeSize) -> UIImage? {
     let content = view
         .frame(width: width, height: height)
         .fixedSize(horizontal: false, vertical: height == nil)
@@ -64,7 +87,7 @@ private func render<V: View>(_ view: V, width: CGFloat, height: CGFloat?, scheme
         .environment(\.colorScheme, scheme)
         .environment(\.locale, Locale(identifier: "en_GB"))
         .environment(\.timeZone, TimeZone(identifier: "Europe/London")!)
-        .environment(\.dynamicTypeSize, .large)
+        .environment(\.dynamicTypeSize, dynamicType)
         .transaction { $0.disablesAnimations = true }
     let renderer = ImageRenderer(content: content)
     renderer.scale = 2

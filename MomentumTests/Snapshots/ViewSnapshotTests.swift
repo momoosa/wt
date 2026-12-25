@@ -27,6 +27,8 @@ struct ViewSnapshotTests {
                      .init(id: UUID(), title: "Meditate", minutes: 20, theme: .meditate)],
             week: Self.week.done, todayIndex: 5, weekLetters: Self.week.letters, streak: 3)
         assertSnapshot(DayDoneCard(stats: stats, tomorrow: "Tomorrow: Read 07:30 · Run 18:00"), named: "day-done")
+        assertSnapshot(DayDoneCard(stats: stats, tomorrow: "Tomorrow: Read 07:30 · Run 18:00"), named: "day-done",
+                       schemes: [.light], dynamicType: .accessibility2)
     }
 
     @Test func dayDoneCardSingleTick() {
@@ -95,7 +97,7 @@ struct ViewSnapshotTests {
             TriggerTileView(tile: tile(.small, .weather(.dry), "sun.max.fill", "Dry", "Dry now", .yes), now: Self.now, places: [:])
             TriggerTileView(tile: tile(.small, .freeGap(minMinutes: 30), "calendar", "30+ min free", "Busy until 15:00", .no),
                             now: Self.now, places: [:])
-            TriggerTileView(tile: tile(.small, .focus(.personal), "moon.fill", "Personal Focus", "Focus filter not set up", .unknown),
+            TriggerTileView(tile: tile(.small, .focus(.personal), "moon.fill", "Personal Focus", "Filter not added", .unknown),
                             now: Self.now, places: [:])
         }
         .frame(height: 104)

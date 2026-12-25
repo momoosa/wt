@@ -81,14 +81,9 @@ struct DayDoneStats: Equatable {
         let symbols = calendar.veryShortStandaloneWeekdaySymbols
         weekLetters = days.map { symbols[calendar.component(.weekday, from: $0) - 1] }
 
-        var run = 0
-        var day = today
-        while active.contains(day), run < 366 {
-            run += 1
-            guard let previous = calendar.date(byAdding: .day, value: -1, to: day) else { break }
-            day = previous
-        }
-        streak = run
+        let restStore = RestDayStore.shared
+        let rest = Set((0..<400).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }.filter(restStore.isRest))
+        streak = RestDays.streak(active: active, rest: rest, today: today, calendar: calendar)
     }
 }
 

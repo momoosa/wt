@@ -14,6 +14,7 @@ import MomentumKit
 struct GoalPackCard: View {
     let pack: GoalPack
     var action: () -> Void
+    @Environment(\.dynamicTypeSize) private var typeSize
 
     var body: some View {
         Button(action: action) {
@@ -26,7 +27,7 @@ struct GoalPackCard: View {
                     Text(pack.name).font(Glow.heading(17))
                     Text("\(pack.items.count) goals · \(pack.tagline)")
                         .font(Glow.body(12.5, weight: .semibold)).opacity(0.8)
-                        .lineLimit(1)
+                        .lineLimit(typeSize.isAccessibilitySize ? nil : 2)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: "chevron.right").font(.system(size: 13, weight: .heavy)).opacity(0.6)

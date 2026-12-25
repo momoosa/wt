@@ -22,6 +22,8 @@ struct MeV2View: View {
     @State private var windDown = WindDownManager.shared
     @AppStorage(V2Keys.useV2) private var useV2 = true
     @State private var crashReports = CrashReports.shared
+    @State private var travel = TravelStore.shared
+    @State private var restDays = RestDayStore.shared
     @Environment(\.requestReview) private var requestReview
     @Environment(\.openURL) private var openURL
 
@@ -75,6 +77,27 @@ struct MeV2View: View {
                 }
                 .glowCard()
 
+                VStack(spacing: 0) {
+                    link("Your week", "chart.bar.fill", WeeklyReview.duration(thisWeek.total)) {
+                        WeeklyReviewView(review: thisWeek)
+                    }
+                    Divider().padding(.leading, 56)
+                    link("Rest days", "beach.umbrella.fill", restSummary) { RestDaysView() }
+                    Divider().padding(.leading, 56)
+                    Toggle(isOn: Binding(get: { travel.isOn }, set: { travel.set($0) })) {
+                        HStack(spacing: 12) {
+                            icon("airplane")
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text("Travel mode").font(Glow.body(14, weight: .bold))
+                                Text("Home goals stay on Today while you're away")
+                                    .font(Glow.body(12)).foregroundStyle(Glow.inkSoft)
+                            }
+                        }
+                    }
+                    .padding(14)
+                }
+                .glowCard()
+
                 Text("No points, no streaks to defend. Momentum counts minutes against weekly targets.")
                     .font(Glow.body(13)).foregroundStyle(Glow.inkSoft)
                     .padding(14)
@@ -115,6 +138,18 @@ struct MeV2View: View {
         .background(Glow.paper.ignoresSafeArea())
         .toolbar(.hidden, for: .navigationBar)
         .task { await permissions.refresh() }
+    }
+
+    private var thisWeek: WeeklyReview {
+        let calendar = WeeklyReview.calendar()
+        let week = calendar.dateInterval(of: .weekOfYear, for: .now) ?? DateInterval(start: .now, duration: 7 * 86_400)
+        return WeeklyReview.build(goals: goals, week: week, calendar: calendar)
+    }
+
+    private var restSummary: String {
+        let upcoming = restDays.upcoming()
+        if restDays.isRest(.now) { return "Today" }
+        return upcoming.isEmpty ? "None planned" : "\(upcoming.count) coming up"
     }
 
     /// The App Store's review page; outside App Store installs (Xcode, TestFlight) the
@@ -196,6 +231,7 @@ struct NotificationSettingsV2View: View {
     @State private var overviewTime = V2Notifications.overviewDate
     @State private var goalDone = V2Notifications.goalDoneEnabled
     @State private var intervalAlerts = V2Notifications.intervalAlertsEnabled
+    @State private var weeklyReview = WeeklyReviewSettings.notificationEnabled
     let goals: [Goal]
 
     var body: some View {
@@ -207,8 +243,9 @@ struct NotificationSettingsV2View: View {
                 }
                 Toggle("Goal done", isOn: $goalDone)
                 Toggle("Interval alerts", isOn: $intervalAlerts)
+                Toggle("Weekly review", isOn: $weeklyReview)
             } footer: {
-                Text("The overview names your top 3 goals each morning. Goal done tells you when a running session reaches today's amount, even with the phone locked. Interval alerts tell you when a step ends while you're outside the app. None of these count as nudges.")
+                Text("The overview names your top 3 goals each morning. The weekly review arrives at 18:00 on the last day of your week. Goal done tells you when a running session reaches today's amount, even with the phone locked. Interval alerts tell you when a step ends while you're outside the app. None of these count as nudges.")
             }
 
             Section {
@@ -255,6 +292,13 @@ struct NotificationSettingsV2View: View {
         .onChange(of: intervalAlerts) { _, v in
             V2Notifications.intervalAlertsEnabled = v
             if v { Task { await V2Notifications.requestPermission() } } else { V2Notifications.scheduleIntervals([]) }
+        }
+        .onChange(of: weeklyReview) { _, v in
+            WeeklyReviewSettings.notificationEnabled = v
+            Task {
+                if v { await V2Notifications.requestPermission() }
+                WeeklyReviewSettings.schedule()
+            }
         }
         .onChange(of: goalDone) { _, v in
             V2Notifications.goalDoneEnabled = v

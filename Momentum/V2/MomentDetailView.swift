@@ -467,7 +467,7 @@ private struct SmallTile: View {
             Text(tile.detail)
                 .font(.system(size: 12, weight: .semibold)).monospacedDigit()
                 .foregroundStyle(tile.state == .no ? BentoColor.blockText : BentoColor.status)
-                .lineLimit(1).minimumScaleFactor(0.8)
+                .lineLimit(2).minimumScaleFactor(0.75)
         }
         .padding(14)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
